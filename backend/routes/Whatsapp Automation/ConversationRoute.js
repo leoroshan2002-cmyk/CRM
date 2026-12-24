@@ -1,30 +1,107 @@
 const express = require("express");
 
 const router = express.Router();
-
+const User = require("../../models/User");
 const Conversation = require("../../models/Conversation");
 
+// =========================================================
+// GET ALL CONVERSATIONS WITH CRM CONTACT NAMES
+// =========================================================
 
-// =========================================================
-// GET ALL CONVERSATIONS
-// =========================================================
 
 router.get("/", async (req, res) => {
   try {
-
+    // Fetch all WhatsApp conversations
     const conversations = await Conversation.find()
-      .sort({ updatedAt: -1 });
+      .sort({ updatedAt: -1 })
+      .lean();
 
-    res.status(200).json(conversations);
+    // Fetch CRM employees from the users collection
+    const users = await User.find({
+      role: "Employee",
+      "profile.phone": { $exists: true, $ne: "" },
+    })
+      .select("name firstName lastName phone profile")
+      .lean();
 
-  } catch (error) {
+    console.log("========== CRM USER MATCH DEBUG ==========");
 
-    console.error(
-      "Conversation GET Error:",
-      error
+    console.log(
+      "CRM USERS:",
+      users.map((user) => ({
+        name: user.name,
+        phone: user.phone,
+        profilePhone: user.profile?.phone,
+      }))
     );
 
-    res.status(500).json({
+    console.log(
+      "WHATSAPP CONVERSATIONS:",
+      conversations.map((convo) => ({
+        phone: convo.phone,
+        contactName: convo.contactName,
+      }))
+    );
+
+    // Normalize phone numbers
+    const normalizePhone = (phone) =>
+      String(phone || "").replace(/\D/g, "");
+
+    // Create CRM user phone-number map
+    const userMap = new Map();
+
+    users.forEach((user) => {
+      const phone = normalizePhone(
+        user.profile?.phone || user.phone
+      );
+
+      if (!phone) return;
+
+      const userName =
+        user.name ||
+        `${user.firstName || ""} ${user.lastName || ""}`.trim();
+
+      if (!userName) return;
+
+      userMap.set(phone, userName);
+
+      // Support country-code differences
+      if (phone.length >= 10) {
+        userMap.set(phone.slice(-10), userName);
+      }
+    });
+
+    // Match CRM users with WhatsApp conversations
+    const updatedConversations = conversations.map(
+      (conversation) => {
+        const phone = normalizePhone(conversation.phone);
+
+        const crmName = phone
+          ? userMap.get(phone) ||
+            (phone.length >= 10
+              ? userMap.get(phone.slice(-10))
+              : null)
+          : null;
+
+        return {
+          ...conversation,
+          crmContactName:
+            crmName ||
+            conversation.contactName ||
+            "Unknown Contact",
+        };
+      }
+    );
+
+    console.log("CRM USER MATCHING COMPLETED");
+    console.log("==========================================");
+
+    return res.status(200).json(updatedConversations);
+
+  } catch (error) {
+    console.error("Conversation GET Error:", error);
+
+    return res.status(500).json({
       success: false,
       message: error.message,
     });
@@ -113,113 +190,129 @@ router.post("/", async (req, res) => {
 // =========================================================
 
 router.post("/:id/messages", async (req, res) => {
+  console.log("AGENT MESSAGE ROUTE CALLED:", {
+  conversationId: req.params.id,
+  sender: req.body?.sender,
+  message: req.body?.message,
+  time: new Date().toISOString(),
+});
   try {
+    const { sender, message } = req.body || {};
 
-    const {
-      sender,
-      message,
-    } = req.body;
-
-
-    // -----------------------------------------------------
-    // VALIDATION
-    // -----------------------------------------------------
-
-    if (!sender || !message) {
-
+    if (!sender || !message || !message.trim()) {
       return res.status(400).json({
         success: false,
-        message:
-          "sender and message are required",
+        message: "sender and message are required",
       });
     }
 
-
-    // -----------------------------------------------------
-    // VALID SENDER
-    // -----------------------------------------------------
-
-    if (
-      ![
-        "customer",
-        "ai",
-        "agent",
-      ].includes(sender)
-    ) {
-
+    if (!["customer", "ai", "agent"].includes(sender)) {
       return res.status(400).json({
         success: false,
-        message:
-          "sender must be customer, ai, or agent",
+        message: "Invalid sender",
       });
     }
 
-
-    // -----------------------------------------------------
-    // FIND CONVERSATION
-    // -----------------------------------------------------
-
-    const conversation =
-      await Conversation.findById(
-        req.params.id
-      );
+    const conversation = await Conversation.findById(req.params.id);
 
     if (!conversation) {
-
       return res.status(404).json({
         success: false,
-        message:
-          "Conversation not found",
+        message: "Conversation not found",
       });
     }
 
+    // ================================================
+    // SEND ADMIN / HR REPLY TO EMPLOYEE'S WHATSAPP
+    // ================================================
 
-    // -----------------------------------------------------
-    // ADD MESSAGE
-    // -----------------------------------------------------
+    if (sender === "agent") {
+      if (!conversation.phone) {
+        return res.status(400).json({
+          success: false,
+          message: "Employee WhatsApp phone number is missing.",
+        });
+      }
+
+      const pythonBaseUrl = (
+        process.env.WHATSAPP_PYTHON_API_URL ||
+        "http://127.0.0.1:8000"
+      ).replace(/\/$/, "");
+
+      const whatsappResponse = await fetch(
+        `${pythonBaseUrl}/api/whatsapp/send`,
+        {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+          },
+          body: JSON.stringify({
+            phone_number: conversation.phone,
+            message: message.trim(),
+          }),
+        }
+      );
+
+      const whatsappResult = await whatsappResponse.json();
+
+      if (!whatsappResponse.ok || !whatsappResult.success) {
+        console.error(
+          "WhatsApp send failed:",
+          whatsappResult
+        );
+
+        return res.status(502).json({
+          success: false,
+          message:
+            whatsappResult.message ||
+            "Failed to send WhatsApp message.",
+        });
+      }
+
+      // Python already sends the WhatsApp message
+      // and saves the agent message through the CRM API.
+      // Do not push it again here.
+      conversation.messages.push({
+         sender: "agent",
+         message: message.trim(),
+         timestamp: new Date(),
+      });
+
+      conversation.handledBy = "Human";
+      await conversation.save();
+
+      return res.status(200).json({
+        success: true,
+        message: "WhatsApp message sent successfully.",
+        data: whatsappResult,
+      });
+    }
+
+    // ================================================
+    // SAVE CUSTOMER / AI MESSAGE
+    // ================================================
 
     conversation.messages.push({
       sender,
-      message,
+      message: message.trim(),
       timestamp: new Date(),
     });
 
-
-    // -----------------------------------------------------
-    // UPDATE HANDLER
-    // -----------------------------------------------------
-
-    if (sender === "agent") {
-
-      conversation.handledBy = "Human";
-    }
-
     if (sender === "ai") {
-
       conversation.handledBy = "AI";
     }
 
-
-    // -----------------------------------------------------
-    // SAVE
-    // -----------------------------------------------------
-
     await conversation.save();
 
-
-    res.status(201).json({
+    return res.status(201).json({
       success: true,
       data: conversation,
     });
 
   } catch (error) {
+    console.error("Message CREATE Error:", error);
 
-    console.error(
-      "Message CREATE Error:",
-      error
-    );
-
-    res.status(500).json({
+    return res.status(500).json({
       success: false,
       message: error.message,
     });
@@ -230,14 +323,117 @@ router.post("/:id/messages", async (req, res) => {
 // =========================================================
 // TAKE OVER CONVERSATION
 // =========================================================
-//
-// Admin clicks:
-// "Take Over"
-//
-// AI → Human
-// Status → In Progress
-//
+
 // =========================================================
+// EDIT INDIVIDUAL MESSAGE
+// PUT /api/conversations/:id/messages/:messageId
+// =========================================================
+
+router.put("/:id/messages/:messageId", async (req, res) => {
+  try {
+    console.log("BODY RECEIVED:", req.body);
+    console.log("MESSAGE RECEIVED:", req.body?.message);
+
+    const message = req.body?.message;
+
+    if (typeof message !== "string" || !message.trim()) {
+      return res.status(400).json({
+      success: false,
+      message: "Message cannot be empty",
+    });
+  }
+    const { id, messageId } = req.params;
+
+    if (!message || !message.trim()) {
+      return res.status(400).json({
+        success: false,
+        message: "Message cannot be empty",
+      });
+    }
+
+    const conversation = await Conversation.findById(id);
+
+    if (!conversation) {
+      return res.status(404).json({
+        success: false,
+        message: "Conversation not found",
+      });
+    }
+
+    const existingMessage = conversation.messages.id(messageId);
+
+    if (!existingMessage) {
+      return res.status(404).json({
+        success: false,
+        message: "Message not found",
+      });
+    }
+
+    existingMessage.message = message.trim();
+
+    await conversation.save();
+
+    return res.status(200).json({
+      success: true,
+      message: "Message updated successfully",
+      data: existingMessage,
+    });
+  } catch (error) {
+    console.error("EDIT MESSAGE ERROR:", error);
+
+    return res.status(500).json({
+      success: false,
+      message: error.message,
+    });
+  }
+});
+
+
+// =========================================================
+// DELETE INDIVIDUAL MESSAGE
+// DELETE /api/conversations/:id/messages/:messageId
+// =========================================================
+
+router.delete("/:id/messages/:messageId", async (req, res) => {
+  try {
+    const { id, messageId } = req.params;
+
+    const conversation = await Conversation.findById(id);
+
+    if (!conversation) {
+      return res.status(404).json({
+        success: false,
+        message: "Conversation not found",
+      });
+    }
+
+    const existingMessage = conversation.messages.id(messageId);
+
+    if (!existingMessage) {
+      return res.status(404).json({
+        success: false,
+        message: "Message not found",
+      });
+    }
+
+    existingMessage.deleteOne();
+
+    await conversation.save();
+
+    return res.status(200).json({
+      success: true,
+      message: "Message deleted successfully",
+    });
+  } catch (error) {
+    console.error("DELETE MESSAGE ERROR:", error);
+
+    return res.status(500).json({
+      success: false,
+      message: error.message,
+    });
+  }
+});
+
 
 router.put("/:id/take-over", async (req, res) => {
   try {
@@ -480,12 +676,130 @@ router.put("/:id", async (req, res) => {
 
 
 // =========================================================
+// EDIT INDIVIDUAL MESSAGE
+// =========================================================
+
+router.put("/:id/messages/:messageId", async (req, res) => {
+  try {
+    const message = req.body?.message;
+
+console.log("EDIT MESSAGE REQUEST");
+console.log("Content-Type:", req.headers["content-type"]);
+console.log("Request Body:", req.body);
+
+if (typeof message !== "string" || !message.trim()) {
+  return res.status(400).json({
+    success: false,
+    message: "Please provide a valid message",
+  });
+}
+    const { id, messageId } = req.params;
+
+    if (!message || !message.trim()) {
+      return res.status(400).json({
+        success: false,
+        message: "Message cannot be empty",
+      });
+    }
+
+    const conversation = await Conversation.findById(id);
+
+    if (!conversation) {
+      return res.status(404).json({
+        success: false,
+        message: "Conversation not found",
+      });
+    }
+
+    const targetMessage = conversation.messages.id(messageId);
+
+    if (!targetMessage) {
+      return res.status(404).json({
+        success: false,
+        message: "Message not found",
+      });
+    }
+
+    // Only admin/agent messages can be edited
+    if (targetMessage.sender !== "agent") {
+      return res.status(403).json({
+        success: false,
+        message: "Only admin messages can be edited",
+      });
+    }
+
+    targetMessage.message = message.trim();
+    targetMessage.isEdited = true;
+    targetMessage.editedAt = new Date();
+
+    await conversation.save();
+
+    return res.status(200).json({
+      success: true,
+      message: "Message updated successfully",
+      data: targetMessage,
+    });
+
+  } catch (error) {
+    console.error("EDIT MESSAGE ERROR:", error);
+
+    return res.status(500).json({
+      success: false,
+      message: error.message,
+    });
+  }
+});
+
+
+// =========================================================
+// DELETE INDIVIDUAL MESSAGE
+// =========================================================
+
+router.delete("/:id/messages/:messageId", async (req, res) => {
+  try {
+    const { id, messageId } = req.params;
+
+    const conversation = await Conversation.findById(id);
+
+    if (!conversation) {
+      return res.status(404).json({
+        success: false,
+        message: "Conversation not found",
+      });
+    }
+
+    const targetMessage = conversation.messages.id(messageId);
+
+    if (!targetMessage) {
+      return res.status(404).json({
+        success: false,
+        message: "Message not found",
+      });
+    }
+
+    conversation.messages.pull({ _id: messageId });
+
+    await conversation.save();
+
+    return res.status(200).json({
+      success: true,
+      message: "Message deleted successfully",
+    });
+
+  } catch (error) {
+    console.error("DELETE MESSAGE ERROR:", error);
+
+    return res.status(500).json({
+      success: false,
+      message: error.message,
+    });
+  }
+});
+
+// =========================================================
 // DELETE CONVERSATION
 // =========================================================
-//
-// Optional admin functionality
-//
-// =========================================================
+
 
 router.delete("/:id", async (req, res) => {
   try {

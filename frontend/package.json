@@ -11,7 +11,7 @@
     "preview": "vite preview"
   },
   "dependencies": {
-    "@livekit/components-react": "^2.9.24",
+    "@livekit/components-react": "^2.9.26",
     "@livekit/components-styles": "^1.2.0",
     "axios": "^1.16.1",
     "clsx": "^2.1.1",
@@ -21,7 +21,7 @@
     "html2canvas": "^1.4.1",
     "jspdf": "^4.2.1",
     "jspdf-autotable": "^5.0.8",
-    "livekit-client": "^2.23.0",
+    "livekit-client": "^2.25.0",
     "lucide-react": "^1.14.0",
     "millify": "^6.1.0",
     "motion": "^12.38.0",

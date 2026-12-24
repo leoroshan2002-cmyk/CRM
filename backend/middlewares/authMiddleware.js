@@ -16,11 +16,17 @@ const protect = async (req, res, next) => {
     req.user = decoded;
     next();
   } catch (error) {
-    return res.status(401).json({
-      success: false,
-      message: "Invalid or expired token",
-    });
-  }
+  console.error(
+    "[JWT VERIFY ERROR]",
+    error.name,
+    error.message
+  );
+
+  return res.status(401).json({
+    success: false,
+    message: "Invalid or expired token",
+  });
+}
 };
 
 const adminOnly = async (req, res, next) => {

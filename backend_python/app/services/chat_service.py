@@ -2,7 +2,7 @@ import logging
 import time
 import uuid
 import re
-
+from datetime import datetime, date, timedelta
 from fastapi import HTTPException
 
 from app.services.ai_service import (
@@ -2128,18 +2128,29 @@ class ChatService:
                     return WHATSAPP_NOT_LINKED_RESPONSE
 
                 try:
-                    attendance = (
-                        await self.crm.get_attendance_by_employee(
-                            employee_uid=employee_id,
-                            employee_name=employee.get(
-                                "employeeName"
-                            ),
-                        )
-                    )
+                  all_active_attendance = (
+                      await self.crm.get_attendance_history()
+                   )
 
                 except CrmServiceError as exc:
-                    raise crm_http_exception(exc)
+                      raise crm_http_exception(exc)
 
+                attendance = [
+                    record
+                    for record in all_active_attendance
+                    if (
+                       str(
+                           record.get("employee_uid")
+                           or record.get("employeeId")
+                           or record.get("employee_id")
+                           or ""
+                       ) == str(employee_id)
+                    and not (
+                       record.get("clockOut")
+                       or record.get("logout_time")
+                   )
+               )
+           ]
                 return format_active_attendance(attendance)
 
             try:
@@ -3512,44 +3523,47 @@ class ChatService:
             return "\n".join(lines).rstrip()
 
 
-        # =================================================
-        # MY MEETINGS
-        # =================================================
+        
+        if intent is Intent.GET_LEADS:
+
+          if not is_whatsapp_employee(source):
+            return WHATSAPP_PRIVACY_RESPONSE
+
+          if not current_employee:
+            return "Sorry, I couldn't identify your employee profile. Please contact your administrator."
+
+          leads = await self.crm.get_leads_by_employee(current_employee)
+
+          if not leads:
+            return "📋 You currently have no leads assigned to you."
+
+          response = "📋 *Your Assigned Leads*\n\n"
+
+          for index, lead in enumerate(leads, start=1):
+            response += (
+                f"*{index}. {lead.get('name', 'Unnamed Lead')}*\n"
+                f"Company: {lead.get('company') or 'N/A'}\n"
+                f"Status: {lead.get('status') or 'New'}\n"
+                f"Priority: {lead.get('priority') or 'N/A'}\n\n"
+           )
+
+        return response.strip()
+
+        # =========================================================
+        # MY MEETINGS - UPCOMING AND HISTORY
+        # =========================================================
 
         if intent is Intent.GET_MEETINGS:
 
-            if is_whatsapp_employee(source):
+            
 
-                if current_employee is None:
-
-                    return WHATSAPP_NOT_LINKED_RESPONSE
-
-                employee = current_employee
-
-            else:
-
+            if not is_whatsapp_employee(source):
                 return WHATSAPP_PRIVACY_RESPONSE
 
-            try:
+            if current_employee is None:
+                return WHATSAPP_NOT_LINKED_RESPONSE
 
-                meetings = (
-                    await self.crm.get_meetings_by_employee(
-                        employee
-                    )
-                )
-
-            except CrmServiceError as exc:
-
-                raise crm_http_exception(
-                    exc
-                )
-
-            if not meetings:
-
-                return (
-                    f"No meetings are currently scheduled "
-                    f"for {employee.get('employeeName', 'you')}."
-                )
+            employee = current_employee
 
             employee_name = (
                 employee.get("employeeName")
@@ -3557,13 +3571,145 @@ class ChatService:
                 or "Employee"
             )
 
+            try:
+                meetings = await self.crm.get_meetings_by_employee(
+                    employee
+                )
+
+            except CrmServiceError as exc:
+                raise crm_http_exception(exc)
+
+            text = " ".join(message.strip().lower().split())
+
+            history_query = bool(
+                re.search(
+                    r"\b(history|previous|past|old|completed)\b",
+                    text,
+                )
+            )
+
+            today = date.today()
+
+            completed_statuses = {
+                "completed",
+                "complete",
+                "done",
+                "finished",
+                "cancelled",
+                "canceled",
+            }
+
+            def get_meeting_date(meeting):
+
+                raw_date = (
+                    meeting.get("date")
+                    or meeting.get("meetingDate")
+                    or meeting.get("scheduledDate")
+                    or meeting.get("startDate")
+                )
+
+                if not raw_date:
+                    return None
+
+                if isinstance(raw_date, datetime):
+                    return raw_date.date()
+
+                if isinstance(raw_date, date):
+                    return raw_date
+
+                value = str(raw_date).strip()
+
+                try:
+                    return datetime.fromisoformat(
+                        value.replace("Z", "+00:00")
+                    ).date()
+
+                except (ValueError, TypeError):
+                    pass
+
+                for date_format in (
+                    "%Y-%m-%d",
+                    "%d-%m-%Y",
+                    "%d/%m/%Y",
+                    "%d %b %Y",
+                    "%d %B %Y",
+                ):
+                    try:
+                        return datetime.strptime(
+                            value,
+                            date_format,
+                        ).date()
+
+                    except (ValueError, TypeError):
+                        continue
+
+                return None
+
+            def get_meeting_status(meeting):
+
+                return str(
+                    meeting.get("status") or ""
+                ).strip().lower().replace("_", " ")
+
+            filtered_meetings = []
+
+            for meeting in meetings:
+
+                if not isinstance(meeting, dict):
+                    continue
+
+                meeting_date = get_meeting_date(meeting)
+
+                status = get_meeting_status(meeting)
+
+                is_completed = status in completed_statuses
+
+                if history_query:
+
+                    # Previous dates OR completed/cancelled meetings.
+                    if (
+                        (meeting_date is not None and meeting_date < today)
+                        or is_completed
+                    ):
+                        filtered_meetings.append(meeting)
+
+                else:
+
+                    # Only today/future meetings that are not completed.
+                    if (
+                        meeting_date is not None
+                        and meeting_date >= today
+                        and not is_completed
+                    ):
+                        filtered_meetings.append(meeting)
+
+            # Sort upcoming meetings oldest-to-newest.
+            # Sort history newest-to-oldest.
+            filtered_meetings.sort(
+                key=lambda meeting: (
+                    get_meeting_date(meeting) or date.min
+                ),
+                reverse=history_query,
+            )
+
+            if history_query:
+                heading = f"Meeting History - {employee_name}"
+                empty_message = "You have no previous meetings."
+
+            else:
+                heading = f"Upcoming Meetings - {employee_name}"
+                empty_message = "You have no upcoming meetings."
+
+            if not filtered_meetings:
+                return f"{heading}\n\n{empty_message}"
+
             lines = [
-                f"My Meetings - {employee_name}",
+                heading,
                 "",
             ]
 
             for index, meeting in enumerate(
-                meetings,
+                filtered_meetings,
                 start=1,
             ):
 
@@ -3573,25 +3719,18 @@ class ChatService:
                     or "Meeting"
                 )
 
-                meeting_type = (
-                    meeting.get("type")
-                    or "Not available"
-                )
+                meeting_type = meeting.get("type") or "Not available"
 
-                status = (
-                    meeting.get("status")
-                    or "Not available"
-                )
+                status = meeting.get("status") or "Not available"
 
-                priority = (
-                    meeting.get("priority")
-                    or "Not available"
-                )
+                priority = meeting.get("priority") or "Not available"
 
-                date = (
-                    meeting.get("date")
-                    or meeting.get("meetingDate")
-                    or "Not available"
+                meeting_date = get_meeting_date(meeting)
+
+                display_date = (
+                    meeting_date.strftime("%d %b %Y")
+                    if meeting_date
+                    else "Not available"
                 )
 
                 start_time = (
@@ -3604,121 +3743,92 @@ class ChatService:
                     or meeting.get("end_time")
                 )
 
-                location = (
-                    meeting.get("location")
-                    or "Not available"
-                )
+                location = meeting.get("location")
 
-                lines.append(
-                    f"{index}. {title}"
-                )
+                # Format location objects instead of printing
+                # the raw Python dictionary.
+                if isinstance(location, dict):
 
-                lines.append(
-                    f"   Type: {meeting_type}"
-                )
+                    location_parts = []
 
-                lines.append(
-                    f"   Status: {status}"
-                )
+                    location_type = location.get("type")
+                    address = location.get("address")
+                    meeting_url = location.get("meetingUrl")
 
-                lines.append(
-                    f"   Priority: {priority}"
-                )
+                    if location_type:
+                        location_parts.append(str(location_type))
 
-                lines.append(
-                    f"   Date: {date}"
-                )
+                    if address:
+                        location_parts.append(str(address))
+
+                    if meeting_url:
+                        location_parts.append(str(meeting_url))
+
+                    display_location = (
+                        ", ".join(location_parts)
+                        if location_parts
+                        else "Not available"
+                    )
+
+                elif location:
+                    display_location = str(location)
+
+                else:
+                    display_location = "Not available"
+
+                lines.append(f"{index}. {title}")
+                lines.append(f"   Type: {meeting_type}")
+                lines.append(f"   Status: {status}")
+                lines.append(f"   Priority: {priority}")
+                lines.append(f"   Date: {display_date}")
 
                 if start_time and end_time:
-
                     lines.append(
                         f"   Time: {start_time} - {end_time}"
                     )
 
                 elif start_time:
+                    lines.append(f"   Time: {start_time}")
 
-                    lines.append(
-                        f"   Time: {start_time}"
-                    )
+                lines.append(f"   Location: {display_location}")
 
-                lines.append(
-                    f"   Location: {location}"
-                )
-
-                agenda = meeting.get(
-                    "agenda"
-                )
+                agenda = meeting.get("agenda")
 
                 if agenda:
+                    lines.append(f"   Agenda: {agenda}")
 
-                    lines.append(
-                        f"   Agenda: {agenda}"
+                project = meeting.get("project")
+
+                if isinstance(project, dict):
+                    project_name = (
+                        project.get("title")
+                        or project.get("name")
+                        or ""
                     )
+                else:
+                    project_name = str(project or "")
 
-                project = meeting.get(
-                    "project"
-                )
+                if project_name:
+                    lines.append(f"   Project: {project_name}")
 
-                if project:
+                client = meeting.get("client")
 
-                    if isinstance(
-                        project,
-                        dict,
-                    ):
+                if isinstance(client, dict):
+                    client_name = (
+                        client.get("name")
+                        or client.get("clientName")
+                        or client.get("companyName")
+                        or ""
+                    )
+                else:
+                    client_name = str(client or "")
 
-                        project_name = (
-                            project.get("title")
-                            or project.get("name")
-                            or ""
-                        )
-
-                    else:
-
-                        project_name = str(
-                            project
-                        )
-
-                    if project_name:
-
-                        lines.append(
-                            f"   Project: {project_name}"
-                        )
-
-                client = meeting.get(
-                    "client"
-                )
-
-                if client:
-
-                    if isinstance(
-                        client,
-                        dict,
-                    ):
-
-                        client_name = (
-                            client.get("name")
-                            or client.get("clientName")
-                            or client.get("companyName")
-                            or ""
-                        )
-
-                    else:
-
-                        client_name = str(
-                            client
-                        )
-
-                    if client_name:
-
-                        lines.append(
-                            f"   Client: {client_name}"
-                        )
+                if client_name:
+                    lines.append(f"   Client: {client_name}")
 
                 lines.append("")
 
-            return "\n".join(
-                lines
-            ).rstrip()
+            return "\n".join(lines).rstrip()
 
 
         
@@ -4757,7 +4867,7 @@ class ChatService:
                 source,
                 exc.status_code,
             )
-
+            
             try:
 
                 await self.handoff.create_request(

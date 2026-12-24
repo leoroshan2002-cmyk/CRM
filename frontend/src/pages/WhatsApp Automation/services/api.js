@@ -190,16 +190,19 @@ export async function fetchDashboardData() {
     throw error;
   }
 }
+
 /* =========================================================
    FETCH REAL CONVERSATIONS FROM CRM
-   ========================================================= */
+========================================================= */
 
 export async function fetchConversations() {
   try {
     const response = await fetch(`${CRM_API_URL}/conversations`);
 
     if (!response.ok) {
-      throw new Error(`Failed to fetch conversations: ${response.status}`);
+      throw new Error(
+        `Failed to fetch conversations: ${response.status}`
+      );
     }
 
     const data = await response.json();
@@ -208,69 +211,118 @@ export async function fetchConversations() {
 
     if (!Array.isArray(data)) {
       console.error("Expected conversations array:", data);
-
       return [];
     }
+
+    // DEBUG: Check whether backend returns CRM contact names
+    data.forEach((conversation) => {
+      console.log("CRM NAME MATCH CHECK:", {
+        phone: conversation.phone,
+        contactName: conversation.contactName,
+        crmContactName: conversation.crmContactName,
+        employeeName: conversation.employeeName,
+      });
+    });
 
     return data.map((conversation) => {
       const messages = Array.isArray(conversation.messages)
         ? conversation.messages
         : [];
 
+      // CRM registered name takes priority
+      const displayName =
+        conversation.crmContactName ||
+        conversation.employeeName ||
+        conversation.contactName ||
+        "Unknown Contact";
+
       return {
         // MongoDB ID
-
         id: conversation._id,
 
         // Contact information
-
         contactId: conversation.contactId,
-
-        name: conversation.contactName,
-
-        phone: conversation.phone,
+        name: displayName,
+        phone: conversation.phone || "",
 
         // Conversation information
-
         status: conversation.status,
-
         intent: conversation.intent,
 
         // Latest message
-
         message:
-          messages.length > 0 ? messages[messages.length - 1].message : "",
+          messages.length > 0
+            ? messages[messages.length - 1].message
+            : "",
 
         // Who handled conversation
-
         handledBy: conversation.handledBy || "AI",
 
         // All messages
+        
+messages: messages.map((msg) => ({
+  id: msg._id,
+  sender: msg.sender,
 
-        messages: messages.map((msg) => ({
-          from:
-            msg.sender === "customer" || msg.sender === "employee"
-              ? "user"
-              : msg.sender === "agent"
-                ? "human"
-                : "ai",
+  from:
+    msg.sender === "customer" || msg.sender === "employee"
+      ? "user"
+      : msg.sender === "agent"
+        ? "human"
+        : "ai",
 
-          text: msg.message,
+  text: msg.message,
+  message: msg.message,
 
-          timestamp: msg.timestamp,
+  timestamp: msg.timestamp,
 
-          time: msg.timestamp
-            ? new Date(msg.timestamp).toLocaleTimeString([], {
-                hour: "2-digit",
-                minute: "2-digit",
-              })
-            : "",
-        })),
+  time: msg.timestamp
+    ? new Date(msg.timestamp).toLocaleTimeString([], {
+        hour: "2-digit",
+        minute: "2-digit",
+      })
+    : "",
+
+  isEdited: msg.isEdited || false,
+  editedAt: msg.editedAt || null,
+})),
+
       };
     });
+
   } catch (error) {
     console.error("fetchConversations error:", error);
+    throw error;
+  }
+}
 
+
+/* =========================================================
+   DELETE CONVERSATION
+========================================================= */
+
+export async function deleteConversation(conversationId) {
+  try {
+    const response = await fetch(
+      `${CRM_API_URL}/conversations/${conversationId}`,
+      {
+        method: "DELETE",
+      }
+    );
+
+    const data = await response.json();
+    
+    if (!response.ok) {
+      throw new Error(
+        data.message || "Failed to delete conversation"
+      );
+    }
+
+    console.log("CONVERSATION DELETED:", data);
+
+    return data;
+  } catch (error) {
+    console.error("deleteConversation error:", error);
     throw error;
   }
 }
@@ -601,4 +653,50 @@ export async function deleteContact(contactId) {
 
     throw error;
   }
+}
+
+export async function editConversationMessage(
+  conversationId,
+  messageId,
+  message
+) {
+  const response = await fetch(
+    `${CRM_API_URL}/conversations/${conversationId}/messages/${messageId}`,
+    {
+      method: "PUT",
+      headers: {
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({ message }),
+    }
+  );
+
+  const data = await response.json();
+
+  if (!response.ok) {
+    throw new Error(data.message || "Failed to edit message");
+  }
+
+  return data;
+}
+
+
+export async function deleteConversationMessage(
+  conversationId,
+  messageId
+) {
+  const response = await fetch(
+    `${CRM_API_URL}/conversations/${conversationId}/messages/${messageId}`,
+    {
+      method: "DELETE",
+    }
+  );
+
+  const data = await response.json();
+
+  if (!response.ok) {
+    throw new Error(data.message || "Failed to delete message");
+  }
+
+  return data;
 }

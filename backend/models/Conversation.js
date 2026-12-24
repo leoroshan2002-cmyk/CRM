@@ -4,6 +4,7 @@ const mongoose = require("mongoose");
 // MESSAGE SCHEMA
 // =========================================================
 
+
 const messageSchema = new mongoose.Schema(
   {
     sender: {
@@ -22,11 +23,23 @@ const messageSchema = new mongoose.Schema(
       type: Date,
       default: Date.now,
     },
+
+    // Message editing information
+    isEdited: {
+      type: Boolean,
+      default: false,
+    },
+
+    editedAt: {
+      type: Date,
+      default: null,
+    },
   },
   {
     _id: true,
   }
 );
+
 
 
 // =========================================================

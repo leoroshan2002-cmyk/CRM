@@ -1,274 +1,257 @@
-import React, { useState } from "react";
 
+import React, { useState} from "react";
+import { useRef } from "react";
 import {
   Smile,
   Paperclip,
   Send,
+  MoreVertical,
+  Pencil,
+  Trash2,
+  X,
+  Check,
 } from "lucide-react";
 
 import {
   sendAdminMessage,
   takeOverConversation,
   createHumanHandoff,
+  editConversationMessage,
+  deleteConversationMessage,
 } from "../services/api";
 
+// =====================================================
+// DATE HELPERS
+// =====================================================
+
+const getDateLabel = (timestamp) => {
+  if (!timestamp) return "";
+
+  const messageDate = new Date(timestamp);
+
+  if (Number.isNaN(messageDate.getTime())) return "";
+
+  const today = new Date();
+
+  const yesterday = new Date();
+  yesterday.setDate(today.getDate() - 1);
+
+  const sameDay = (a, b) =>
+    a.getDate() === b.getDate() &&
+    a.getMonth() === b.getMonth() &&
+    a.getFullYear() === b.getFullYear();
+
+  if (sameDay(messageDate, today)) return "Today";
+
+  if (sameDay(messageDate, yesterday)) return "Yesterday";
+
+  const daysDifference = Math.floor(
+    (new Date(today.getFullYear(), today.getMonth(), today.getDate()) -
+      new Date(
+        messageDate.getFullYear(),
+        messageDate.getMonth(),
+        messageDate.getDate()
+      )) / 86400000
+  );
+
+  if (daysDifference >= 0 && daysDifference < 7) {
+    return messageDate.toLocaleDateString("en-IN", {
+      weekday: "long",
+    });
+  }
+
+  return messageDate.toLocaleDateString("en-IN", {
+    day: "numeric",
+    month: "long",
+    year: "numeric",
+  });
+};
+
+// =====================================================
+// COMPONENT
+// =====================================================
 
 export default function ChatWindow({ conversation }) {
-
-  // =====================================================
-  // STATE
-  // =====================================================
-
   const [message, setMessage] = useState("");
   const [sending, setSending] = useState(false);
   const [takingOver, setTakingOver] = useState(false);
 
+  const [editingId, setEditingId] = useState(null);
+  const [editingText, setEditingText] = useState("");
+
+  const [menuMessageId, setMenuMessageId] = useState(null);
+  const [savingEdit, setSavingEdit] = useState(false);
 
   // =====================================================
-  // TAKE OVER CONVERSATION
+  // TAKE OVER
   // =====================================================
 
   const handleTakeOver = async () => {
-
-    if (!conversation?.id) {
-
-      console.error(
-        "Cannot take over: conversation ID is missing"
-      );
-
-      return;
-
-    }
+    if (!conversation?.id) return;
 
     try {
-
       setTakingOver(true);
 
-
-      console.log(
-        "Taking over conversation:",
-        conversation.id
-      );
-
-
-      // =================================================
-      // STEP 1: CHANGE CONVERSATION TO HUMAN HANDLED
-      // =================================================
-
-      const result =
-        await takeOverConversation(
-          conversation.id
-        );
-
-
-      console.log(
-        "Conversation taken over successfully:",
-        result
-      );
-
-
-      // =================================================
-      // STEP 2: GET LAST MESSAGE
-      // =================================================
+      await takeOverConversation(conversation.id);
 
       const lastMessage =
-        conversation.messages &&
-        conversation.messages.length > 0
-          ? conversation.messages[
-              conversation.messages.length - 1
-            ]
-          : null;
+        conversation.messages?.[
+          conversation.messages.length - 1
+        ];
 
+      await createHumanHandoff({
+        conversation_id: conversation.id,
 
-      // =================================================
-      // STEP 3: CREATE HUMAN HANDOFF REQUEST
-      // SAME CONVERSATION ID
-      // =================================================
+        employee_name:
+          conversation.name ||
+          conversation.contactName ||
+          "Unknown Employee",
 
-      const handoffData =
-        await createHumanHandoff({
+        message:
+          lastMessage?.text ||
+          lastMessage?.message ||
+          "Conversation requires human assistance.",
 
-          conversation_id:
-            conversation.id,
-
-
-          employee_name:
-            conversation.name ||
-            conversation.contactName ||
-            "Unknown Employee",
-
-
-          message:
-            lastMessage?.text ||
-            lastMessage?.message ||
-            "Conversation requires human assistance.",
-
-
-          source:
-            "conversation",
-
-        });
-
-
-      console.log(
-        "Human Handoff created successfully:",
-        handoffData
-      );
-
-
-      // =================================================
-      // STEP 4: REFRESH
-      // =================================================
+        source: "conversation",
+      });
 
       window.location.reload();
-
-
     } catch (error) {
-
-      console.error(
-        "Failed to take over conversation:",
-        error
-      );
-
-
-      alert(
-        "Failed to move conversation to Human Handoff. Please try again."
-      );
-
-
+      console.error("Take over error:", error);
+      alert("Failed to take over conversation.");
     } finally {
-
       setTakingOver(false);
-
     }
-
   };
 
-
   // =====================================================
-  // NO CONVERSATION SELECTED
-  // =====================================================
-
-  if (!conversation) {
-
-    return (
-
-      <div className="chat-window">
-
-        <div className="empty-chat">
-
-          Select a conversation
-
-        </div>
-
-      </div>
-
-    );
-
-  }
-
-
-  // =====================================================
-  // SEND ADMIN MESSAGE
+  // SEND MESSAGE
   // =====================================================
 
   const handleSend = async () => {
+    const trimmedMessage = message.trim();
 
-    const trimmedMessage =
-      message.trim();
-
-
-    if (!trimmedMessage) {
-
-      return;
-
-    }
-
-
-    if (!conversation.id) {
-
-      console.error(
-        "Cannot send message: conversation ID is missing"
-      );
-
-      return;
-
-    }
-
+    if (!trimmedMessage || !conversation?.id) return;
 
     try {
-
       setSending(true);
-
-
-      console.log(
-        "Sending admin message:",
-        conversation.id
-      );
-
 
       await sendAdminMessage(
         conversation.id,
         trimmedMessage
       );
 
-
       setMessage("");
 
-
-      console.log(
-        "Admin message sent successfully"
-      );
-
-
       window.location.reload();
-
-
     } catch (error) {
-
-      console.error(
-        "Failed to send admin message:",
-        error
-      );
-
-
-      alert(
-        "Failed to send message. Please try again."
-      );
-
-
+      console.error("Send message error:", error);
+      alert("Failed to send message.");
     } finally {
-
       setSending(false);
-
     }
-
   };
 
+  // =====================================================
+  // START EDITING
+  // =====================================================
+
+  const handleStartEdit = (chatMessage) => {
+    setEditingId(chatMessage.id);
+    setEditingText(
+      chatMessage.text || chatMessage.message || ""
+    );
+    setMenuMessageId(null);
+  };
+
+  // =====================================================
+  // SAVE EDITED MESSAGE
+  // =====================================================
+
+  const handleSaveEdit = async () => {
+    const updatedText = editingText.trim();
+
+    if (!updatedText || !editingId) return;
+
+    try {
+      setSavingEdit(true);
+
+      await editConversationMessage(
+        conversation.id,
+        editingId,
+        updatedText
+      );
+
+      setEditingId(null);
+      setEditingText("");
+
+      window.location.reload();
+    } catch (error) {
+      console.error("Edit message error:", error);
+      alert(error.message || "Failed to edit message.");
+    } finally {
+      setSavingEdit(false);
+    }
+  };
+
+  // =====================================================
+  // DELETE MESSAGE
+  // =====================================================
+
+  const handleDeleteMessage = async (messageId) => {
+    if (!messageId) {
+      alert("Message ID is missing. Please refresh the page.");
+      return;
+    }
+
+    const confirmed = window.confirm(
+      "Are you sure you want to delete this message?"
+    );
+
+    if (!confirmed) return;
+
+    try {
+      await deleteConversationMessage(
+        conversation.id,
+        messageId
+      );
+
+      setMenuMessageId(null);
+
+      window.location.reload();
+    } catch (error) {
+      console.error("Delete message error:", error);
+      alert(error.message || "Failed to delete message.");
+    }
+  };
+
+  // =====================================================
+  // NO CONVERSATION
+  // =====================================================
+
+  if (!conversation) {
+    return (
+      <div className="chat-window">
+        <div className="empty-chat">
+          Select a conversation
+        </div>
+      </div>
+    );
+  }
 
   // =====================================================
   // UI
   // =====================================================
 
   return (
-
     <div className="chat-window">
 
-
-      {/* =================================================
-          CHAT HEADER
-      ================================================= */}
+      {/* CHAT HEADER */}
 
       <div className="chat-header">
-
-
         <div className="chat-user">
 
-
-          {/* AVATAR */}
-
           <div className="chat-avatar">
-
             {(
               conversation.name ||
               conversation.contactName ||
@@ -276,294 +259,279 @@ export default function ChatWindow({ conversation }) {
             )
               .charAt(0)
               .toUpperCase()}
-
           </div>
 
-
-          {/* USER DETAILS */}
-
           <div>
-
-
             <div className="chat-user-name">
-
               {conversation.name ||
                 conversation.contactName ||
                 "Unknown Contact"}
-
             </div>
-
 
             <div className="chat-phone">
-
-              {conversation.phone ||
-                "No phone number"}
-
+              {conversation.phone || "No phone number"}
             </div>
-
-
           </div>
-
-
         </div>
-
-
-        {/* =================================================
-            HEADER ACTIONS
-        ================================================= */}
 
         <div className="chat-header-actions">
 
-
-          {/* HANDLED BY */}
-
           <span className="ai-handled">
-
             {conversation.handledBy === "Human"
               ? "Human Handled"
               : "AI Handled"}
-
           </span>
 
-
-          {/* TAKE OVER */}
-
           {conversation.handledBy !== "Human" && (
-
             <button
               type="button"
               className="take-over-btn"
               onClick={handleTakeOver}
               disabled={takingOver}
             >
-
-              {takingOver
-                ? "Taking Over..."
-                : "Take Over"}
-
+              {takingOver ? "Taking Over..." : "Take Over"}
             </button>
-
           )}
-
-
-          {/* VIEW CONTACT */}
 
           <button
             type="button"
             className="view-contact-btn"
           >
-
             View Contact
-
           </button>
-
-
-          {/* MORE */}
 
           <button
             type="button"
             className="more-btn"
           >
-
             ⋮
-
           </button>
-
-
         </div>
-
-
       </div>
 
-
-      {/* =================================================
-          MESSAGES
-      ================================================= */}
+      {/* MESSAGES */}
 
       <div className="messages">
 
-
-        {!conversation.messages ||
-        conversation.messages.length === 0 ? (
-
+        {!conversation.messages?.length ? (
           <div className="empty-chat">
-
             No messages in this conversation
-
           </div>
-
         ) : (
+          conversation.messages.map((chatMessage, index) => {
+            const isUser =
+              chatMessage.from === "user" ||
+              chatMessage.sender === "customer";
 
-          conversation.messages.map(
-            (chatMessage, index) => {
+            const isHuman =
+              chatMessage.from === "human" ||
+              chatMessage.sender === "agent";
 
+            const previousMessage =
+              conversation.messages[index - 1];
 
-              // CUSTOMER MESSAGE
+            const currentDate = getDateLabel(
+              chatMessage.timestamp
+            );
 
-              const isUser =
-                chatMessage.from === "user" ||
-                chatMessage.sender === "customer";
+            const previousDate = previousMessage
+              ? getDateLabel(previousMessage.timestamp)
+              : null;
 
+            const showDate =
+              index === 0 || currentDate !== previousDate;
 
-              // HUMAN / ADMIN MESSAGE
+            const isEditing =
+              editingId === chatMessage.id;
 
-              const isHuman =
-                chatMessage.from === "human" ||
-                chatMessage.sender === "agent";
+            return (
+              <React.Fragment
+                key={chatMessage.id || `${chatMessage.timestamp}-${index}`}
+              >
 
+                {/* DATE SEPARATOR */}
 
-              return (
+                {showDate && (
+                  <div className="chat-date-separator">
+                    <span>{currentDate}</span>
+                  </div>
+                )}
+
+                {/* MESSAGE */}
 
                 <div
-                  key={
-                    chatMessage.timestamp
-                      ? `${chatMessage.timestamp}-${index}`
-                      : index
-                  }
                   className={`message-row ${
-                    isUser
-                      ? "message-left"
-                      : "message-right"
+                    isUser ? "message-left" : "message-right"
                   }`}
                 >
-
 
                   <div
                     className={`message-bubble ${
                       isUser
                         ? "user-message"
                         : isHuman
-                        ? "human-message"
-                        : "ai-message"
+                          ? "human-message"
+                          : "ai-message"
                     }`}
                   >
 
+                    {isEditing ? (
+                      <div className="message-edit-area">
 
-                    <div className="message-text">
+                        <textarea
+                          value={editingText}
+                          onChange={(e) =>
+                            setEditingText(e.target.value)
+                          }
+                          autoFocus
+                        />
 
-                      {chatMessage.text ||
-                        chatMessage.message ||
-                        ""}
+                        <div className="message-edit-actions">
 
-                    </div>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setEditingId(null);
+                              setEditingText("");
+                            }}
+                            title="Cancel"
+                          >
+                            <X size={17} />
+                          </button>
 
+                          <button
+                            type="button"
+                            onClick={handleSaveEdit}
+                            disabled={
+                              savingEdit || !editingText.trim()
+                            }
+                            title="Save changes"
+                          >
+                            <Check size={17} />
+                          </button>
 
-                    <div className="message-time">
+                        </div>
+                      </div>
+                    ) : (
+                      <>
+                        <div className="message-text">
+                          {chatMessage.text ||
+                            chatMessage.message ||
+                            ""}
+                        </div>
 
-                      {chatMessage.time || ""}
+                        <div className="message-meta">
 
-                    </div>
+                          {chatMessage.isEdited && (
+                            <span className="message-edited">
+                              Edited
+                            </span>
+                          )}
 
+                          <span className="message-time">
+                            {chatMessage.time || ""}
+                          </span>
+
+                          {/* ADMIN MESSAGE MENU */}
+
+                          {isHuman && (
+                            <div className="message-menu-wrapper">
+
+                              <button
+                                type="button"
+                                className="message-menu-trigger"
+                                onClick={() =>
+                                  setMenuMessageId(
+                                    menuMessageId === chatMessage.id
+                                      ? null
+                                      : chatMessage.id
+                                  )
+                                }
+                                title="Message options"
+                              >
+                                <MoreVertical size={16} />
+                              </button>
+
+                              {menuMessageId === chatMessage.id && (
+                                <div className="message-options-menu">
+
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      handleStartEdit(chatMessage)
+                                    }
+                                  >
+                                    <Pencil size={15} />
+                                    Edit message
+                                  </button>
+
+                                  <button
+                                    type="button"
+                                    className="delete-message-option"
+                                    onClick={() =>
+                                      handleDeleteMessage(chatMessage.id)
+                                    }
+                                  >
+                                    <Trash2 size={15} />
+                                    Delete message
+                                  </button>
+
+                                </div>
+                              )}
+                            </div>
+                          )}
+                        </div>
+                      </>
+                    )}
 
                   </div>
-
-
                 </div>
-
-              );
-
-            }
-          )
-
+              </React.Fragment>
+            );
+          })
         )}
-
-
       </div>
 
-
-      {/* =================================================
-          MESSAGE INPUT
-      ================================================= */}
+      {/* MESSAGE INPUT */}
 
       <div className="chat-input-area">
 
-
         <div className="chat-input">
-
 
           <input
             type="text"
             placeholder="Reply as admin..."
             value={message}
-            onChange={(e) =>
-              setMessage(e.target.value)
-            }
+            onChange={(e) => setMessage(e.target.value)}
             onKeyDown={(e) => {
-
-              if (
-                e.key === "Enter" &&
-                !sending
-              ) {
-
+              if (e.key === "Enter" && !sending) {
                 handleSend();
-
               }
-
             }}
             disabled={sending}
           />
 
-
-          {/* EMOJI */}
-
-          <button
-            type="button"
-            disabled={sending}
-          >
-
+          <button type="button" disabled={sending}>
             <Smile size={20} />
-
           </button>
 
-
-          {/* ATTACHMENT */}
-
-          <button
-            type="button"
-            disabled={sending}
-          >
-
+          <button type="button" disabled={sending}>
             <Paperclip size={20} />
-
           </button>
-
 
         </div>
-
-
-        {/* SEND */}
 
         <button
           type="button"
           className="send-button"
           onClick={handleSend}
-          disabled={
-            sending ||
-            !message.trim()
-          }
+          disabled={sending || !message.trim()}
         >
-
-
-          <span>
-
-            {sending
-              ? "Sending..."
-              : "Send"}
-
-          </span>
-
-
+          <span>{sending ? "Sending..." : "Send"}</span>
           <Send size={17} />
-
-
         </button>
 
-
       </div>
-
-
     </div>
-
   );
-
 }

@@ -88,9 +88,10 @@ class CrmService:
         ):
 
             logger.warning(
-                "CRM authentication failure (%s): %s",
+                "CRM authentication failure (%s): url=%s response=%s",
                 response.status_code,
                 url,
+                response.text[:500],
             )
 
             raise CrmServiceError(
@@ -735,7 +736,10 @@ class CrmService:
             result,
             ["attendance", "data"],
         )
-
+        print("\n========== ACTIVE ATTENDANCE DEBUG ==========")
+        print ("RAW API RESPONSE:", result)
+        print("EXTRACTED ATTENDANCE:", attendance)
+        print("============================================\n")
         if attendance is None:
             raise CrmServiceError(
                 "Unexpected employee attendance response.",
@@ -1990,6 +1994,128 @@ class CrmService:
         )
 
         return matched_followups
+
+    # =====================================================
+    # LEADS - GET ALL
+    # =====================================================
+
+    async def get_leads(
+        self,
+    ) -> list[dict]:
+        """Fetch leads from the existing Node/Express CRM."""
+
+        response = await self._get(
+            "/api/leads"
+        )
+
+        try:
+            result = response.json()
+
+        except ValueError as exc:
+            raise CrmServiceError(
+                "Invalid leads response.",
+                status_code=502,
+            ) from exc
+
+        leads = self._extract_list(
+            result,
+            [
+                "leads",
+                "data",
+            ],
+        )
+
+        if leads is None:
+            raise CrmServiceError(
+                "Unexpected leads response.",
+                status_code=502,
+            )
+
+        logger.info(
+            "CRM leads loaded: total=%s",
+            len(leads),
+        )
+
+        return leads
+
+    # =====================================================
+    # LEADS - BY EMPLOYEE
+    # =====================================================
+
+    async def get_leads_by_employee(
+        self,
+        employee: dict,
+    ) -> list[dict]:
+        """Return leads whose assignment matches this employee.
+
+        The CRM currently exposes assignedTo and assignedEmployee.
+        These may contain an employee ID, name, or email.
+        """
+
+        leads = await self.get_leads()
+
+        employee_id = str(
+            employee.get("_id")
+            or employee.get("id")
+            or ""
+        ).strip().lower()
+
+        employee_name = str(
+            employee.get("employeeName")
+            or employee.get("name")
+            or employee.get("fullName")
+            or ""
+        ).strip().lower()
+
+        employee_email = str(
+            employee.get("email")
+            or ""
+        ).strip().lower()
+
+        employee_values = {
+            value
+            for value in (
+                employee_id,
+                employee_name,
+                employee_email,
+            )
+            if value
+        }
+
+        matched_leads = []
+
+        for lead in leads:
+            if not isinstance(lead, dict):
+                continue
+
+            assigned_values = []
+
+            for field in ("assignedTo", "assignedEmployee"):
+                assigned = lead.get(field)
+
+                if isinstance(assigned, dict):
+                    assigned_values.extend(
+                        str(assigned.get(key) or "").strip().lower()
+                        for key in ("_id", "id", "name", "employeeName", "email")
+                    )
+                elif assigned is not None:
+                    assigned_values.append(
+                        str(assigned).strip().lower()
+                    )
+
+            if employee_values.intersection(
+                value for value in assigned_values if value
+            ):
+                matched_leads.append(lead)
+
+        logger.info(
+            "CRM leads filtered: employee=%s total=%s matched=%s",
+            employee_name or employee_id or employee_email or "unknown",
+            len(leads),
+            len(matched_leads),
+        )
+
+        return matched_leads
 
     # =====================================================
     # MEETINGS - GET ALL

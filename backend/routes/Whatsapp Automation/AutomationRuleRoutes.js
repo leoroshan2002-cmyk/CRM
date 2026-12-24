@@ -1,5 +1,5 @@
-const express = require("express");
 
+const express = require("express");
 const router = express.Router();
 
 const AutomationRule = require("../../models/AutomationRule");
@@ -15,10 +15,7 @@ router.get("/", async (req, res) => {
 
     res.status(200).json(rules);
   } catch (error) {
-    console.error(
-      "Get Automation Rules Error:",
-      error
-    );
+    console.error("Get Automation Rules Error:", error);
 
     res.status(500).json({
       success: false,
@@ -27,6 +24,29 @@ router.get("/", async (req, res) => {
   }
 });
 
+// =====================================================
+// GET ACTIVE AUTOMATION RULES
+// =====================================================
+
+router.get("/active", async (req, res) => {
+  try {
+    const rules = await AutomationRule.find({
+      status: "Active",
+    }).sort({ createdAt: -1 });
+
+    res.status(200).json({
+      success: true,
+      data: rules,
+    });
+  } catch (error) {
+    console.error("Get Active Automation Rules Error:", error);
+
+    res.status(500).json({
+      success: false,
+      message: error.message,
+    });
+  }
+});
 
 // =====================================================
 // CREATE AUTOMATION RULE
@@ -55,10 +75,7 @@ router.post("/", async (req, res) => {
       data: rule,
     });
   } catch (error) {
-    console.error(
-      "Create Automation Rule Error:",
-      error
-    );
+    console.error("Create Automation Rule Error:", error);
 
     res.status(500).json({
       success: false,
@@ -66,7 +83,6 @@ router.post("/", async (req, res) => {
     });
   }
 });
-
 
 // =====================================================
 // UPDATE AUTOMATION RULE
@@ -82,21 +98,20 @@ router.put("/:id", async (req, res) => {
       status,
     } = req.body;
 
-    const rule =
-      await AutomationRule.findByIdAndUpdate(
-        req.params.id,
-        {
-          name,
-          trigger,
-          condition,
-          action,
-          status,
-        },
-        {
-          new: true,
-          runValidators: true,
-        }
-      );
+    const rule = await AutomationRule.findByIdAndUpdate(
+      req.params.id,
+      {
+        name,
+        trigger,
+        condition,
+        action,
+        status,
+      },
+      {
+        new: true,
+        runValidators: true,
+      }
+    );
 
     if (!rule) {
       return res.status(404).json({
@@ -110,10 +125,7 @@ router.put("/:id", async (req, res) => {
       data: rule,
     });
   } catch (error) {
-    console.error(
-      "Update Automation Rule Error:",
-      error
-    );
+    console.error("Update Automation Rule Error:", error);
 
     res.status(500).json({
       success: false,
@@ -121,7 +133,6 @@ router.put("/:id", async (req, res) => {
     });
   }
 });
-
 
 // =====================================================
 // ENABLE / DISABLE AUTOMATION RULE
@@ -131,25 +142,21 @@ router.patch("/:id/status", async (req, res) => {
   try {
     const { status } = req.body;
 
-    if (
-      !["Active", "Inactive"].includes(status)
-    ) {
+    if (!["Active", "Inactive"].includes(status)) {
       return res.status(400).json({
         success: false,
-        message:
-          "Status must be Active or Inactive",
+        message: "Status must be Active or Inactive",
       });
     }
 
-    const rule =
-      await AutomationRule.findByIdAndUpdate(
-        req.params.id,
-        { status },
-        {
-          new: true,
-          runValidators: true,
-        }
-      );
+    const rule = await AutomationRule.findByIdAndUpdate(
+      req.params.id,
+      { status },
+      {
+        new: true,
+        runValidators: true,
+      }
+    );
 
     if (!rule) {
       return res.status(404).json({
@@ -163,10 +170,7 @@ router.patch("/:id/status", async (req, res) => {
       data: rule,
     });
   } catch (error) {
-    console.error(
-      "Update Automation Rule Status Error:",
-      error
-    );
+    console.error("Update Automation Rule Status Error:", error);
 
     res.status(500).json({
       success: false,
@@ -175,17 +179,15 @@ router.patch("/:id/status", async (req, res) => {
   }
 });
 
-
 // =====================================================
 // DELETE AUTOMATION RULE
 // =====================================================
 
 router.delete("/:id", async (req, res) => {
   try {
-    const rule =
-      await AutomationRule.findByIdAndDelete(
-        req.params.id
-      );
+    const rule = await AutomationRule.findByIdAndDelete(
+      req.params.id
+    );
 
     if (!rule) {
       return res.status(404).json({
@@ -196,14 +198,10 @@ router.delete("/:id", async (req, res) => {
 
     res.status(200).json({
       success: true,
-      message:
-        "Automation rule deleted successfully",
+      message: "Automation rule deleted successfully",
     });
   } catch (error) {
-    console.error(
-      "Delete Automation Rule Error:",
-      error
-    );
+    console.error("Delete Automation Rule Error:", error);
 
     res.status(500).json({
       success: false,
@@ -211,6 +209,5 @@ router.delete("/:id", async (req, res) => {
     });
   }
 });
-
 
 module.exports = router;

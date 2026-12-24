@@ -757,7 +757,15 @@ def format_attendance(
         f"Employee: {name}",
         "",
     ]
-
+    # Show only completed attendance records in history.
+    attendance = [
+         record
+         for record in attendance
+         if (
+            record.get("clockOut")
+            or record.get("logout_time")
+       )
+    ]
     if not attendance:
         lines.append("No attendance records found.")
         return "\n".join(lines)
@@ -920,6 +928,15 @@ def format_active_attendance(
 def format_attendance_history(
     attendance: list[dict[str, Any]],
 ) -> str:
+       # Show only completed attendance records.
+    attendance = [
+        record
+        for record in attendance
+        if (
+            record.get("clockOut")
+            or record.get("logout_time")
+        )
+    ]
 
     if not attendance:
         return (

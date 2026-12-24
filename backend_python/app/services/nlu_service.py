@@ -62,6 +62,18 @@ INTENT UNDERSTANDING EXAMPLES:
 - Questions about an employee's details should use
   the appropriate employee-reading intent.
 
+- Questions about upcoming meetings, scheduled meetings,
+  meeting history, past meetings, today's meetings,
+  the next meeting, or meetings assigned to the employee
+  must use get_meetings.
+
+- Understand short WhatsApp menu labels such as
+  "Upcoming Meetings" and "Meeting History" as
+  get_meetings.
+
+- Do not classify meeting-related questions as general_chat
+  when the employee is asking to view their meetings.
+
 Always select the exact intent value from the allowed list.
 Never invent an intent value.
 Required JSON format:

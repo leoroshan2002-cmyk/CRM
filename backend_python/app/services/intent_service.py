@@ -100,6 +100,7 @@ class Intent(str, Enum):
     DELETE_PROJECT_NOTE = "delete_project_note"
     GET_FOLLOWUPS = "get_followups"
     GET_MEETINGS = "get_meetings"
+    GET_LEADS = "get_leads"
     # =========================================================
     # OTHER
     # =========================================================
@@ -2511,9 +2512,30 @@ def detect_intent(
     if re.search(r"\bfollow[\s-]*ups?\b", text):
         return Intent.GET_FOLLOWUPS
 
+    
     # =====================================================
-    # MY MEETINGS (existing phrases, unchanged)
+    # MEETINGS - UPCOMING AND HISTORY
     # =====================================================
+
+    # Check history first so "previous meetings" does not
+    # accidentally get treated as upcoming meetings.
+    if (
+        re.search(r"\b(meeting|meetings)\b", text)
+        and re.search(
+            r"\b(history|previous|past|old|completed)\b",
+            text,
+        )
+    ):
+        return Intent.GET_MEETINGS
+
+    if (
+        re.search(r"\b(meeting|meetings)\b", text)
+        and re.search(
+            r"\b(upcoming|scheduled|coming up|next)\b",
+            text,
+        )
+    ):
+        return Intent.GET_MEETINGS
 
     if _contains_any(
         text,
@@ -2530,10 +2552,6 @@ def detect_intent(
             "meeting assigned to me",
             "meetings for me",
             "meeting for me",
-            "my upcoming meetings",
-            "show my upcoming meetings",
-            "my scheduled meetings",
-            "show my scheduled meetings",
             "my meetings today",
             "show my meetings today",
         ],
@@ -2653,7 +2671,18 @@ def detect_intent(
         # ---- approve / reject / cancel (status change) -------
                # ---- status wording (approved / pending / rejected) ----
         leave_status = _leave_status_word(n)
-
+               # WhatsApp menu: Leave Status
+        if any(
+            phrase in n
+            for phrase in (
+                "show my leave application status",
+                "show leave application status",
+                "show my leave status",
+                "view my leave application status",
+                "check my leave application status",
+            )
+        ):
+            return Intent.GET_LEAVES_BY_EMPLOYEE
         leave_person = _find_person(
             n,
             text,
@@ -2717,7 +2746,18 @@ def detect_intent(
             return Intent.GET_LEAVES
 
         return Intent.GENERAL_CHAT
-
+    
+    if any(
+       phrase in text
+       for phrase in [
+          "show my leads",
+          "my leads",
+          "view leads",
+          "pending leads",
+          "lead list",
+       ]
+    ):
+      return Intent.GET_LEADS
     # =====================================================
     # PAYROLL / PAYSLIP
     # =====================================================
