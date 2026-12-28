@@ -122,6 +122,13 @@ export default function LeadManagement() {
       const response = await fetch(apiUrl("/dashboard"));
       if (response.ok) {
         const data = await response.json();
+        console.table(
+           data.map((lead) => ({
+           name: lead.name,
+           priority: lead.priority,
+           status: lead.status,
+           }))
+        );
         setDashboardData(data);
       }
     } catch (error) {
@@ -147,6 +154,21 @@ export default function LeadManagement() {
       setLoading(false);
     }
   };
+  const handleLeadCreated = async () => {
+  setCurrentPage(1);
+  setSearch("");
+  setActive(0);
+
+  setExtraFilters({
+    filterStatus: "all",
+    filterPriority: "all",
+    filterEmployee: "all",
+    filterSource: "all",
+    filterDateRange: "all",
+  });
+
+  await fetchleads();
+};
 
   const safeLeaddetails = Array.isArray(leaddetails) ? leaddetails : [];
   const filteredLeads = useLeadfilter(safeLeaddetails, search, buttons[active], extraFilters, employees);
@@ -820,7 +842,7 @@ export default function LeadManagement() {
         <AnimateModals>
           <CreateLead
             onClose={() => setOpenlead(false)}
-            fetchleads={fetchleads}
+            fetchleads={handleLeadCreated}
           />
         </AnimateModals>
       )}

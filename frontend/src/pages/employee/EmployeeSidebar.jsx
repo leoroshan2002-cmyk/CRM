@@ -65,11 +65,17 @@ export default function Sidebar() {
       path: '/employee/boards',
     },
     {
-      name: 'Leads Management',
+      name: 'Leads',
       icon: Users,
       path: '/employee/leads',
       module: 'leads',
     },
+    {
+     name: 'Follow-ups',
+     icon: CalendarDays,
+     path: '/employee/followups',
+     module: 'followUps',
+},
     {
       name: 'Quotation Management',
       icon: FileText,
@@ -82,12 +88,7 @@ export default function Sidebar() {
       path: '/employee/tasks',
       module: 'tasks',
     },
-    {
-      name: "FollowUps",
-      icon: Calendar,
-      path: '/employee/followups',
-      module: 'followUps',
-    },
+   
     {
       name: 'Leave Management',
       icon: UserX,
@@ -148,9 +149,20 @@ export default function Sidebar() {
   ];
 
   const department = getUserDepartment(user) || 'General';
-  const visibleMainItems = mainItems.filter((item) =>
-    !item.module || canAccessEmployeeModule(item.module, department)
-  );
+  const normalizedDepartment = String(department || '')
+  .trim()
+  .toLowerCase();
+
+const visibleMainItems = mainItems.filter((item) => {
+  if (
+    normalizedDepartment === 'sales' &&
+    ['leads', 'followUps'].includes(item.module)
+  ) {
+    return true;
+  }
+
+  return !item.module || canAccessEmployeeModule(item.module, department);
+});
   const visibleManageItems = manageItems.filter((item) =>
     !item.module || canAccessEmployeeModule(item.module, department)
   );

@@ -214,6 +214,7 @@ export default function QuotationManagement() {
   const [statusFilter, setStatusFilter] = useState("all");
   const [departmentFilter, setDepartmentFilter] = useState("all");
   const [selectedId, setSelectedId] = useState("");
+  const [isSaving, setIsSaving] = useState(false);
   const [selectedQuotation, setSelectedQuotation] = useState(null);
   const [form, setForm] = useState(buildBlankForm());
   const [catalog, setCatalog] = useState({ services: [], packages: [], durations: [] });
@@ -694,74 +695,176 @@ export default function QuotationManagement() {
   };
 
   const handleSave = async () => {
-    if (!form.customerName || !form.quotationDate || !form.validUntil || !form.items?.some((item) => item.name && item.name.trim())) {
-      toast.error("Customer, quotation date, valid until, and at least one item are required.");
-      return;
-    }
-    if ((!form.duration?.type && !selectedId) ||
-      (form.duration?.type && (!form.duration.startDate || !form.duration.endDate || Number(form.duration.days) < 1))) {
-      toast.error("Select a duration and provide valid start and end dates.");
-      return;
-    }
-    if (form.duration?.startDate && form.duration?.endDate && form.duration.endDate < form.duration.startDate) {
-      toast.error("The service end date cannot be before its start date.");
+    // Prevent accidental double-clicks and duplicate quotation requests.
+    if (isSaving) return;
+
+    // Read all required values from the current React form state.
+    const customerName = String(form.customerName || "").trim();
+    const quotationDate = String(form.quotationDate || "").trim();
+    const validUntil = String(form.validUntil || "").trim();
+    const validItems = Array.isArray(form.items)
+      ? form.items.filter((item) => String(item?.name || "").trim() !== "")
+      : [];
+    const duration = form.duration || {};
+    const hasDurationDetails = Boolean(
+      duration.type || duration.name || duration.startDate || duration.endDate,
+    );
+
+    if (!customerName) {
+      toast.error("Please enter the customer name.");
       return;
     }
 
-    const totals = calculateTotals(form.items, form.additionalCharges);
-    const payload = {
-      ...form,
-      client: form.clientId || null,
-      companyDetails: {
-        companyName: form.companyName || "Pearls IT Hub",
-        email: form.email || "sales@pearlsit.com",
-        phone: form.phone || "+0000000000",
-      },
-      customerDetails: {
-        customerName: form.customerName,
-        companyName: form.companyName,
-        email: form.email,
-        phone: form.phone,
-        billingAddress: form.billingAddress,
-        shippingAddress: form.shippingAddress,
-      },
-      items: form.items.map((item) => ({
-        ...item,
-        quantity: Number(item.quantity || 0),
-        unitPrice: Number(item.unitPrice || 0),
-        discountValue: Number(item.discountValue || 0),
-        taxPercentage: Number(item.taxPercentage || item.tax || 0),
-        lineTotal: calculateLineTotal(item),
-      })),
-      duration: form.duration?.type
-        ? {
-            ...form.duration,
-            days: Number(form.duration.days),
-          }
-        : undefined,
-      subtotal: totals.subtotal,
-      discount: totals.discount,
-      tax: totals.tax,
-      additionalCharges: totals.additionalCharges,
-      grandTotal: totals.grandTotal,
-      status: form.status || "Draft",
-    };
+    if (!quotationDate) {
+      toast.error("Please select the quotation date.");
+      return;
+    }
 
-    try {
-      let savedQuotation;
-      if (selectedId) {
-        savedQuotation = await quotationApi.update(selectedId, payload);
-        toast.success("Quotation updated successfully.");
-      } else {
-        savedQuotation = await quotationApi.create(payload);
-        toast.success("Quotation created successfully.");
+    if (!validUntil) {
+      toast.error("Please select the Valid Until date.");
+      return;
+    }
+
+    if (validUntil < quotationDate) {
+      toast.error("Valid Until date cannot be before the quotation date.");
+      return;
+    }
+
+    if (validItems.length === 0) {
+      toast.error("Please add at least one quotation item.");
+      return;
+    }
+
+    // Validate item quantities and prices before calculating totals.
+    const hasInvalidItem = validItems.some((item) => {
+      const quantity = Number(item.quantity);
+      const unitPrice = Number(item.unitPrice);
+      return !Number.isFinite(quantity) || quantity <= 0 ||
+        !Number.isFinite(unitPrice) || unitPrice < 0;
+    });
+
+    if (hasInvalidItem) {
+      toast.error("Each quotation item must have a valid quantity and unit price.");
+      return;
+    }
+
+    // Service duration is optional. When the user starts filling it, require a complete selection.
+    if (hasDurationDetails) {
+      if (!duration.type) {
+        toast.error("Please select a service duration.");
+        return;
       }
 
+      if (!duration.startDate || !duration.endDate) {
+        toast.error("Please provide both service start and end dates.");
+        return;
+      }
+
+      if (duration.endDate < duration.startDate) {
+        toast.error("The service end date cannot be before its start date.");
+        return;
+      }
+
+      if (Number(duration.days) < 1) {
+        toast.error("Please provide a valid service duration.");
+        return;
+      }
+    }
+
+    setIsSaving(true);
+
+    try {
+      const normalizedItems = validItems.map((item) => {
+        const normalizedItem = {
+          ...item,
+          name: String(item.name || "").trim(),
+          description: String(item.description || "").trim(),
+          quantity: Number(item.quantity || 0),
+          unitPrice: Number(item.unitPrice || 0),
+          discountValue: Number(item.discountValue || 0),
+          taxPercentage: Number(item.taxPercentage || item.tax || 0),
+        };
+
+        return {
+          ...normalizedItem,
+          lineTotal: calculateLineTotal(normalizedItem),
+        };
+      });
+
+      const totals = calculateTotals(normalizedItems, form.additionalCharges);
+      const payload = {
+        ...form,
+        customerName,
+        quotationDate,
+        validUntil,
+        client: form.clientId || null,
+        companyDetails: {
+          companyName: form.companyName || "Pearls IT Hub",
+          email: form.email || "sales@pearlsit.com",
+          phone: form.phone || "+0000000000",
+        },
+        customerDetails: {
+          customerName,
+          companyName: form.companyName || "",
+          email: form.email || "",
+          phone: form.phone || "",
+          billingAddress: form.billingAddress || "",
+          shippingAddress: form.shippingAddress || "",
+        },
+        items: normalizedItems,
+        duration: hasDurationDetails
+          ? {
+              ...duration,
+              days: Number(duration.days),
+            }
+          : undefined,
+        subtotal: totals.subtotal,
+        discount: totals.discount,
+        tax: totals.tax,
+        additionalCharges: totals.additionalCharges,
+        grandTotal: totals.grandTotal,
+        status: form.status || "Draft",
+      };
+
+      let apiResult;
+      if (selectedId) {
+        apiResult = await quotationApi.update(selectedId, payload);
+      } else {
+        apiResult = await quotationApi.create(payload);
+      }
+
+      // Support API helpers that return either the document directly or a data wrapper.
+      if (apiResult?.success === false || apiResult?.ok === false) {
+        throw new Error(apiResult.message || "The server could not save this quotation.");
+      }
+
+      const savedQuotation =
+        apiResult?.quotation ||
+        apiResult?.data?.quotation ||
+        apiResult?.data ||
+        apiResult;
+
+      toast.success(selectedId
+        ? "Quotation updated successfully."
+        : "Quotation created successfully.");
+
       await loadQuotations();
-      setSelectedId(savedQuotation?._id || selectedId);
+      setSelectedId("");
+      setSelectedQuotation(null);
+      setForm(buildBlankForm());
       navigateToQuotationPath();
+
+      return savedQuotation;
     } catch (error) {
-      toast.error(error.message || "Unable to save quotation.");
+      console.error("Quotation save failed:", error);
+      const message =
+        error?.response?.data?.message ||
+        error?.response?.data?.error ||
+        error?.message ||
+        "Unable to save quotation. Please check the server and try again.";
+      toast.error(message);
+    } finally {
+      setIsSaving(false);
     }
   };
 
@@ -1102,8 +1205,18 @@ export default function QuotationManagement() {
               <h2 className="text-xl font-bold text-slate-900">{selectedId ? "Edit Quotation" : "Create Quotation"}</h2>
               <p className="text-sm text-slate-500">Manage customer, product details, pricing and approval workflow.</p>
             </div>
-            <button onClick={handleSave} className="rounded-xl bg-blue-600 px-4 py-2 text-sm font-medium text-white">
-              {selectedId ? "Update Quotation" : "Save Quotation"}
+            <button
+              type="button"
+              onClick={handleSave}
+              disabled={isSaving}
+              aria-busy={isSaving}
+              className={`rounded-xl px-4 py-2 text-sm font-medium text-white transition ${
+                isSaving ? "cursor-not-allowed bg-blue-400" : "bg-blue-600 hover:bg-blue-700"
+              }`}
+            >
+              {isSaving
+                ? (selectedId ? "Updating..." : "Saving...")
+                : (selectedId ? "Update Quotation" : "Save Quotation")}
             </button>
           </div>
 

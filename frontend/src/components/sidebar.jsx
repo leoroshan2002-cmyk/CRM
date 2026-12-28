@@ -1,3 +1,4 @@
+
 import React, { useEffect, useMemo } from "react";
 import { NavLink, useLocation } from "react-router-dom";
 
@@ -33,7 +34,6 @@ import {
   Video,
   Mail,
   FileSignature,
-  PenLine,
   BriefcaseBusiness,
 } from "lucide-react";
 
@@ -41,10 +41,14 @@ import { useAuth } from "../context/AuthContext";
 import { useIndustry } from "../context/IndustryContext";
 import useEmployees from "../Hooks/useEmployees";
 import useWhatsApp from "../Hooks/useWhatsApp";
-import { canAccessAdminModule, getUserDepartment, isHRDepartment } from "../data/departmentModuleAccess";
+import {
+  canAccessAdminModule,
+  getUserDepartment,
+  isHRDepartment,
+} from "../data/departmentModuleAccess";
 
 export default function Sidebar() {
-  const { user, logout } = useAuth();
+  const { user, role, isAdmin, logout } = useAuth();
   const { config } = useIndustry();
   const location = useLocation();
 
@@ -290,24 +294,63 @@ export default function Sidebar() {
     },
   ];
 
+  // ============================================================
+  // DEPARTMENT AND ROLE-BASED ACCESS
+  // ============================================================
+
   const department = getUserDepartment(user);
   const isHrDepartment = isHRDepartment(department);
+
+  // Detect Admin using the authenticated role
+  const isAdminUser =
+    isAdmin === true ||
+    String(role || user?.role || "")
+      .trim()
+      .toLowerCase() === "admin";
+
+  // Admin can access Quotation regardless of department.
+  // All other modules retain existing department permissions.
+  const canShowAdminModule = (moduleName) => {
+    if (moduleName === "quotation" && isAdminUser) {
+      return true;
+    }
+
+    return canAccessAdminModule(moduleName, department);
+  };
+
   const visibleMainItems = [
-    ...mainItems.filter((item) =>
-    !item.module || canAccessAdminModule(item.module, department)
+    ...mainItems.filter(
+      (item) =>
+        !item.module || canShowAdminModule(item.module)
     ),
     ...(isHrDepartment
-      ? [{
-          name: "Employee Management",
-          icon: Users,
-          path: "/employees",
-          module: "employees",
-        }]
+      ? [
+          {
+            name: "Employee Management",
+            icon: Users,
+            path: "/employees",
+            module: "employees",
+          },
+        ]
       : []),
   ];
-  const visibleManageItems = manageItems.filter((item) =>
-    (!isHrDepartment || item.path !== "/employees") &&
-    (!item.module || canAccessAdminModule(item.module, department))
+  console.log("ADMIN QUOTATION DEBUG:", {
+  userRole: user?.role,
+  contextRole: role,
+  isAdmin,
+  department,
+  isAdminUser,
+  quotationInMenu: mainItems.some(
+    (item) => item.module === "quotation"
+  ),
+  quotationVisible: visibleMainItems.some(
+    (item) => item.module === "quotation"
+  ),
+});
+  const visibleManageItems = manageItems.filter(
+    (item) =>
+      (!isHrDepartment || item.path !== "/employees") &&
+      (!item.module || canShowAdminModule(item.module))
   );
 
   // ============================================================
@@ -322,7 +365,13 @@ export default function Sidebar() {
         name: employee.name || employee.employeeName,
         role: employee.role || employee.employeeRole,
       };
-      [employee.uid, employee.id, employee._id, employee.email]
+
+      [
+        employee.uid,
+        employee.id,
+        employee._id,
+        employee.email,
+      ]
         .filter(Boolean)
         .forEach((identifier) => {
           map[String(identifier).toLowerCase()] = employeeInfo;
@@ -331,21 +380,30 @@ export default function Sidebar() {
       return map;
     }, {});
   }, [employees]);
+
   const signedInEmployee =
     employeeMap[String(user?.uid || "").toLowerCase()] ||
-    employeeMap[String(user?.id || user?._id || "").toLowerCase()] ||
+    employeeMap[
+      String(user?.id || user?._id || "").toLowerCase()
+    ] ||
     employeeMap[String(user?.email || "").toLowerCase()];
+
   const displayName =
     user?.name ||
     user?.displayName ||
     signedInEmployee?.name ||
     user?.email?.split("@")[0] ||
     "User";
+
   const displayRole = isHrDepartment
-    ? (String(user?.role || "").toLowerCase() === "employee"
-        ? user?.profile?.designation || "HR"
-        : signedInEmployee?.role || user?.role || "Admin")
-    : user?.profile?.designation || signedInEmployee?.role || user?.role || "Admin";
+    ? String(user?.role || "").toLowerCase() === "employee"
+      ? user?.profile?.designation || "HR"
+      : signedInEmployee?.role || user?.role || "Admin"
+    : user?.profile?.designation ||
+      signedInEmployee?.role ||
+      user?.role ||
+      "Admin";
+
   const displayInitials = displayName
     .split(/\s+/)
     .filter(Boolean)
@@ -358,11 +416,11 @@ export default function Sidebar() {
   // ACTIVE STATES
   // ============================================================
 
-  const isWhatsAppActive = location.pathname.startsWith("/whatsapp");
+  const isWhatsAppActive =
+    location.pathname.startsWith("/whatsapp");
 
-  const isWhatsAppAutomationActive = location.pathname.startsWith(
-    "/whatsapp-automation",
-  );
+  const isWhatsAppAutomationActive =
+    location.pathname.startsWith("/whatsapp-automation");
 
   // ============================================================
   // NAVIGATION STYLES
@@ -388,31 +446,31 @@ export default function Sidebar() {
 
   return (
     <aside className="w-[250px] h-screen sticky top-0 shrink-0 bg-[#0b2b57] text-white flex flex-col">
-      {/* ======================================================
-          SCROLLABLE CONTENT
-      ====================================================== */}
 
+      {/* SCROLLABLE CONTENT */}
       <div className="flex-1 overflow-y-auto no-scrollbar px-6 py-8 min-h-0">
-        {/* ====================================================
-            LOGO
-        ==================================================== */}
 
+        {/* LOGO */}
         <div className="flex items-center gap-3 mb-8">
           <div className="w-10 h-10 rounded-full bg-gradient-to-br from-blue-500 to-purple-600 flex items-center justify-center shrink-0">
-            <img src={logo} alt="logo" className="w-full h-full rounded-full" />
+            <img
+              src={logo}
+              alt="logo"
+              className="w-full h-full rounded-full"
+            />
           </div>
 
-          <h1 className="font-bold text-l tracking-wide">PEARLS IT HUB</h1>
+          <h1 className="font-bold text-l tracking-wide">
+            PEARLS IT HUB
+          </h1>
         </div>
 
-        {/* ====================================================
-            MAIN
-        ==================================================== */}
-
+        {/* MAIN */}
         <div className="mb-8">
           <p className="text-gray-500 text-xs uppercase tracking-[0.2em] mb-4">
             Main
           </p>
+
           <div className="space-y-1">
             {visibleMainItems.map((item) => (
               <NavLink
@@ -427,14 +485,13 @@ export default function Sidebar() {
           </div>
         </div>
 
-        {/* ====================================================
-            WHATSAPP BUSINESS
-        ==================================================== */}
-
+        {/* WHATSAPP BUSINESS */}
         <div className="mb-8">
           <p
             className={`text-xs uppercase tracking-[0.2em] mb-4 ${
-              isWhatsAppActive ? "text-blue-300" : "text-gray-500"
+              isWhatsAppActive
+                ? "text-blue-300"
+                : "text-gray-500"
             }`}
           >
             WhatsApp Business
@@ -445,11 +502,15 @@ export default function Sidebar() {
               <NavLink
                 key={item.path}
                 to={item.path}
-                className={({ isActive }) => subNavLinkClass(isActive)}
+                className={({ isActive }) =>
+                  subNavLinkClass(isActive)
+                }
               >
                 <item.icon className="w-3.5 h-3.5 shrink-0" />
 
-                <span className="flex-1">{item.name}</span>
+                <span className="flex-1">
+                  {item.name}
+                </span>
 
                 {item.badge && broadcastCount > 0 && (
                   <span className="bg-red-500 text-white text-[10px] font-bold px-1.5 py-0.5 rounded-full min-w-[18px] text-center">
@@ -461,14 +522,13 @@ export default function Sidebar() {
           </div>
         </div>
 
-        {/* ====================================================
-            WHATSAPP AI AUTOMATION
-        ==================================================== */}
-
+        {/* WHATSAPP AI AUTOMATION */}
         <div className="mb-8">
           <p
             className={`text-xs uppercase tracking-[0.2em] mb-4 ${
-              isWhatsAppAutomationActive ? "text-blue-300" : "text-gray-500"
+              isWhatsAppAutomationActive
+                ? "text-blue-300"
+                : "text-gray-500"
             }`}
           >
             WhatsApp AI Automation
@@ -479,30 +539,34 @@ export default function Sidebar() {
               <NavLink
                 key={item.path}
                 to={item.path}
-                className={({ isActive }) => subNavLinkClass(isActive)}
+                className={({ isActive }) =>
+                  subNavLinkClass(isActive)
+                }
               >
                 <item.icon className="w-3.5 h-3.5 shrink-0" />
 
-                <span className="flex-1">{item.name}</span>
+                <span className="flex-1">
+                  {item.name}
+                </span>
               </NavLink>
             ))}
           </div>
         </div>
 
-        {/* ====================================================
-            MANAGE
-        ==================================================== */}
-
+        {/* MANAGE */}
         <div className="mb-6">
           <p className="text-gray-500 text-xs uppercase tracking-[0.2em] mb-4">
             Manage
           </p>
+
           <div className="space-y-1">
             {visibleManageItems.map((item) => (
               <NavLink
                 key={item.path}
                 to={item.path}
-                className={({ isActive }) => navLinkClass(isActive)}
+                className={({ isActive }) =>
+                  navLinkClass(isActive)
+                }
               >
                 <item.icon className="w-4 h-4 shrink-0" />
                 {item.name}
@@ -511,30 +575,29 @@ export default function Sidebar() {
           </div>
         </div>
 
-        {/* ====================================================
-            LOGOUT
-        ==================================================== */}
-
+        {/* LOGOUT */}
         <button
           onClick={() => logout()}
           className="flex items-center gap-3 text-white/80 hover:text-red-400 transition-all px-3 py-2"
         >
           <LogOut className="w-4 h-4" />
 
-          <span className="text-sm">Log out</span>
+          <span className="text-sm">
+            Log out
+          </span>
         </button>
+
       </div>
 
-      {/* ======================================================
-          PROFILE
-      ====================================================== */}
-
+      {/* PROFILE */}
       <div className="shrink-0 px-6 pb-6 pt-4 border-t border-white/10 bg-[#0b2b57]">
+
         <NavLink
           to="/profile"
           aria-label="View and edit your personal details"
           className="bg-[#2563a9] rounded-lg px-3 py-3 flex items-center gap-3 hover:bg-[#2f70ba] transition-colors"
         >
+
           {user?.avatar || user?.photoURL ? (
             <img
               src={user.avatar || user.photoURL}
@@ -559,7 +622,9 @@ export default function Sidebar() {
               {displayRole}
             </p>
           </div>
+
         </NavLink>
+
       </div>
     </aside>
   );
