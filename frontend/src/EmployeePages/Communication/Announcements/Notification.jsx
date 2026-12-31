@@ -9,7 +9,7 @@ import { useAuth } from "../../../context/AuthContext";
 
 
 export default function ImportantNotifications() {
-  const { notifications, fetchNotification, deleteNotification } = useNotification();
+  const { notifications, fetchNotification, deleteNotification } = useNotification(currentUserId);
   const [shownotification, setShownotification] = useState(false);
   console.log(notifications);
 

@@ -7,7 +7,7 @@ import { DEFAULT_DEPARTMENT, DEPARTMENT_OPTIONS } from "../data/departments";
 export default function EditEmployeeModal({ employee, onClose, onSuccess }) {
   const { updateEmployee } = useEmployees();
 
-  const empId = employee?._id || employee?.id || employee?.uid;
+  const empId = employee?.originalEmployeeId ||employee?._id || employee?.id || employee?.uid;
   const profile = employee?.profile || {};
   const bankDetails = profile.bankDetails || employee?.bankDetails || {};
 
@@ -72,6 +72,7 @@ export default function EditEmployeeModal({ employee, onClose, onSuccess }) {
         phone: formData.contact.trim(),
         location: formData.location.trim(),
         workLocation: formData.location.trim(),
+        email: formData.email.trim().toLowerCase(),
         joinDate: formData.joinDate,
         status: formData.status,
         sme: formData.sme,
@@ -114,6 +115,13 @@ export default function EditEmployeeModal({ employee, onClose, onSuccess }) {
           accountType: formData.accountType,
         },
       };
+      console.log("Employee ID check:", {
+        requestId: empId,
+        employeeId: employee?._id,
+        originalEmployeeId: employee?.originalEmployeeId,
+        originalUserId: employee?.originalUserId,
+        employeeCode: employee?.empId,
+      });
 
       const updated = await updateEmployee(empId, payload);
       alert("Employee details updated successfully!");

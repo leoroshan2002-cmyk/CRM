@@ -1,12 +1,17 @@
-const express = require('express');
+const express = require("express");
+const mongoose = require("mongoose");
 
 const router = express.Router();
 
 const Employee = require("../models/Employee");
+const User = require("../models/User");
 const { DEFAULT_DEPARTMENT } = require("../config/departments");
 const { generatePermanentEmployeeId } = require("../utils/employeeId");
 
+// =====================================================
 // CREATE EMPLOYEE
+// =====================================================
+
 router.post("/", async (req, res) => {
     try {
         const {
@@ -30,34 +35,44 @@ router.post("/", async (req, res) => {
         const resolvedEmail = (email || "").trim().toLowerCase();
         const resolvedRole = (employeeRole || role || "Employee").trim();
         const resolvedContact = (contact || phone || "").trim();
-        const resolvedDepartment = (department || employeeDepartment || DEFAULT_DEPARTMENT).trim();
+        const resolvedDepartment = (
+            department ||
+            employeeDepartment ||
+            DEFAULT_DEPARTMENT
+        ).trim();
+
         const resolvedStatus = status || "Active";
 
-        if (!resolvedName || !resolvedEmail) {
+        if (!resolvedName || !resolvedEmail || !resolvedContact) {
             return res.status(400).json({
                 success: false,
-                message: "Employee name and email are required",
+                message: "Employee name, email and contact are required.",
             });
         }
 
-        // Check if employee already exists by email
-        const existingEmployee = await Employee.findOne({ email: resolvedEmail });
+        const existingEmployee = await Employee.findOne({
+            email: resolvedEmail,
+        });
+
         if (existingEmployee) {
             return res.status(409).json({
                 success: false,
-                message: "An employee with this email already exists",
+                message: "An employee with this email already exists.",
                 data: existingEmployee,
             });
         }
 
-        // Employee ID is permanent and generated once during creation.
         let assignedEmpId = String(req.body.empId || "").trim();
+
         if (assignedEmpId) {
-            const existingId = await Employee.findOne({ empId: assignedEmpId });
+            const existingId = await Employee.findOne({
+                empId: assignedEmpId,
+            });
+
             if (existingId) {
                 return res.status(409).json({
                     success: false,
-                    message: "This Employee ID is already assigned",
+                    message: "This Employee ID is already assigned.",
                 });
             }
         } else {
@@ -79,395 +94,848 @@ router.post("/", async (req, res) => {
             tasks: [],
         });
 
-        try {
-            const User = require("../models/User");
-            await User.findOneAndUpdate(
-                { email: resolvedEmail },
-                { $set: { "profile.empId": assignedEmpId } }
-            );
-        } catch (_) {}
+        // Sync Employee ID with linked User
+        await User.findOneAndUpdate(
+            { email: resolvedEmail },
+            {
+                $set: {
+                    "profile.empId": assignedEmpId,
+                },
+            }
+        );
 
-        res.status(201).json({
+        return res.status(201).json({
             success: true,
-            message: "Employee created successfully",
+            message: "Employee created successfully.",
             data: employee,
         });
 
     } catch (error) {
         console.error("Create employee error:", error);
-        res.status(500).json({
+
+        return res.status(500).json({
             success: false,
-            message: error.message || "Failed to create employee",
+            message: error.message || "Failed to create employee.",
         });
     }
 });
 
+// =====================================================
 // DELETE MULTIPLE EMPLOYEES
+// =====================================================
+
 router.post("/bulk-delete", async (req, res) => {
     try {
-        const mongoose = require("mongoose");
         const ids = Array.isArray(req.body?.ids)
-            ? [...new Set(req.body.ids.map((id) => String(id).trim()).filter(Boolean))]
+            ? [
+                ...new Set(
+                    req.body.ids
+                        .map((id) => String(id).trim())
+                        .filter(Boolean)
+                ),
+            ]
             : [];
-        const emails = Array.isArray(req.body?.emails)
-            ? [...new Set(req.body.emails.map((email) => String(email).trim().toLowerCase()).filter(Boolean))]
-            : [];
-        const objectIds = ids.filter((id) => mongoose.Types.ObjectId.isValid(id));
 
-        if (!objectIds.length && !emails.length && !ids.length) {
+        const emails = Array.isArray(req.body?.emails)
+            ? [
+                ...new Set(
+                    req.body.emails
+                        .map((email) => String(email).trim().toLowerCase())
+                        .filter(Boolean)
+                ),
+            ]
+            : [];
+
+        const objectIds = ids.filter((id) =>
+            mongoose.Types.ObjectId.isValid(id)
+        );
+
+        if (!ids.length && !emails.length) {
             return res.status(400).json({
                 success: false,
-                message: "At least one employee ID or email is required",
+                message: "At least one employee ID or email is required.",
             });
         }
 
-        const identityFilters = [];
-        if (objectIds.length) identityFilters.push({ _id: { $in: objectIds } });
-        if (ids.length) identityFilters.push({ empId: { $in: ids } });
-        if (emails.length) identityFilters.push({ email: { $in: emails } });
-        const employeeQuery = identityFilters.length === 1
-            ? identityFilters[0]
-            : { $or: identityFilters };
+        const employeeFilters = [];
+
+        if (objectIds.length) {
+            employeeFilters.push({
+                _id: { $in: objectIds },
+            });
+        }
+
+        if (ids.length) {
+            employeeFilters.push({
+                empId: { $in: ids },
+            });
+        }
+
+        if (emails.length) {
+            employeeFilters.push({
+                email: { $in: emails },
+            });
+        }
 
         const userFilters = [];
-        if (objectIds.length) userFilters.push({ _id: { $in: objectIds } });
-        if (ids.length) userFilters.push({ "profile.empId": { $in: ids } });
-        if (emails.length) userFilters.push({ email: { $in: emails } });
-        const userQuery = userFilters.length === 1
-            ? userFilters[0]
-            : { $or: userFilters };
+
+        if (objectIds.length) {
+            userFilters.push({
+                _id: { $in: objectIds },
+            });
+        }
+
+        if (ids.length) {
+            userFilters.push({
+                "profile.empId": { $in: ids },
+            });
+        }
+
+        if (emails.length) {
+            userFilters.push({
+                email: { $in: emails },
+            });
+        }
 
         const [employeeResult, userResult] = await Promise.all([
-            require("../models/Employee").deleteMany(employeeQuery),
-            require("../models/User").deleteMany(userQuery),
+            Employee.deleteMany({
+                $or: employeeFilters,
+            }),
+            User.deleteMany({
+                $or: userFilters,
+            }),
         ]);
-        const deletedCount = employeeResult.deletedCount + userResult.deletedCount;
+
+        const deletedCount =
+            employeeResult.deletedCount + userResult.deletedCount;
 
         if (!deletedCount) {
             return res.status(404).json({
                 success: false,
-                message: "No matching employees were found",
+                message: "No matching employees were found.",
             });
         }
 
-        res.status(200).json({
+        return res.status(200).json({
             success: true,
-            message: "Selected employees deleted successfully",
+            message: "Selected employees deleted successfully.",
             deletedCount,
         });
+
     } catch (error) {
         console.error("Bulk delete employees error:", error);
-        res.status(500).json({
+
+        return res.status(500).json({
             success: false,
-            message: error.message || "Failed to delete selected employees",
+            message: error.message || "Failed to delete selected employees.",
         });
     }
 });
 
+// =====================================================
 // GET ALL EMPLOYEES
+// =====================================================
+
 router.get("/", async (req, res) => {
     try {
-        let employees = await Employee.find().sort({ createdAt: -1 }).populate("tasks");
+        const employees = await Employee.find()
+            .sort({ createdAt: -1 })
+            .populate("tasks");
+
         for (const employee of employees) {
             if (!employee.empId) {
                 employee.empId = await generatePermanentEmployeeId();
                 await employee.save();
-                const User = require("../models/User");
+
                 await User.findOneAndUpdate(
-                    { email: employee.email.toLowerCase() },
-                    { $set: { "profile.empId": employee.empId } }
+                    {
+                        email: employee.email.toLowerCase(),
+                    },
+                    {
+                        $set: {
+                            "profile.empId": employee.empId,
+                        },
+                    }
                 );
             }
         }
-        res.json(employees);
+
+        return res.json(employees);
+
     } catch (error) {
-        res.status(500).json({
-            message: error.message
-        });
-    }
-});
+        console.error("Get all employees error:", error);
 
-// GET SINGLE EMPLOYEE BY ID OR EMAIL
-router.get("/:id", async (req, res) => {
-    try {
-        const mongoose = require("mongoose");
-        const id = req.params.id;
-        let employee = null;
-
-        if (mongoose.Types.ObjectId.isValid(id)) {
-            employee = await Employee.findById(id).populate("tasks");
-        }
-        if (!employee) {
-            employee = await Employee.findOne({
-                $or: [{ _id: id }, { email: id.toLowerCase() }, { empId: id }]
-            }).populate("tasks");
-        }
-
-        if (!employee) {
-            const User = require("../models/User");
-            let userDoc = null;
-            if (mongoose.Types.ObjectId.isValid(id)) {
-                userDoc = await User.findById(id).select("-password");
-            }
-            if (!userDoc) {
-                userDoc = await User.findOne({
-                    $or: [{ _id: id }, { email: id.toLowerCase() }, { "profile.empId": id }]
-                }).select("-password");
-            }
-            if (userDoc) {
-                const u = userDoc.toObject ? userDoc.toObject() : userDoc;
-                employee = {
-                    ...u,
-                    id: u._id,
-                    _id: u._id,
-                    employeeName: u.name || u.employeeName,
-                    employeeRole: u.role || u.employeeRole,
-                    salary: u.salary || u.profile?.salary || {},
-                    profile: {
-                        ...(u.profile || {}),
-                        salary: u.salary || u.profile?.salary || {},
-                    },
-                };
-            }
-        } else if (employee && employee.email) {
-            try {
-                const User = require("../models/User");
-                const userDoc = await User.findOne({ email: employee.email.toLowerCase() }).select("profile salary");
-                if (userDoc) {
-                    const u = userDoc.toObject ? userDoc.toObject() : userDoc;
-                    const empObj = employee.toObject ? employee.toObject() : employee;
-                    const userSal = u.salary || u.profile?.salary || {};
-                    const empSal = empObj.salary || empObj.profile?.salary || {};
-                    const mergedSal = {
-                        ...empSal,
-                        ...userSal,
-                        allowances: userSal.allowances || empSal.allowances,
-                        deductions: userSal.deductions || empSal.deductions,
-                        basicSalary: userSal.basicSalary ?? empSal.basicSalary,
-                        grossSalary: userSal.grossSalary ?? empSal.grossSalary,
-                        netSalary: userSal.netSalary ?? empSal.netSalary,
-                    };
-                    employee = {
-                        ...empObj,
-                        salary: mergedSal,
-                        profile: {
-                            ...(empObj.profile || {}),
-                            salary: mergedSal,
-                        },
-                    };
-                }
-            } catch (_) {}
-        }
-
-        if (!employee) {
-            return res.status(404).json({
-                success: false,
-                message: "Employee not found",
-            });
-        }
-
-        res.json({
-            success: true,
-            data: employee,
-        });
-    } catch (error) {
-        res.status(500).json({
+        return res.status(500).json({
             success: false,
             message: error.message,
         });
     }
 });
 
-// UPDATE EMPLOYEE SALARY
-router.put("/:id/salary", require("../controllers/authController").updateUserSalary);
+// =====================================================
+// GET SINGLE EMPLOYEE BY ID, EMAIL OR EMPLOYEE ID
+// =====================================================
 
-// UPDATE EMPLOYEE
-router.put("/:id", async (req, res) => {
+router.get("/:id", async (req, res) => {
     try {
-        const mongoose = require("mongoose");
-        const id = req.params.id;
-        let updated = null;
+        const id = String(req.params.id || "").trim();
 
-        const updatePayload = { ...req.body };
-        delete updatePayload.empId;
-        delete updatePayload.employeeId;
-        if (updatePayload.profile && typeof updatePayload.profile === "object") {
-            delete updatePayload.profile.empId;
-            delete updatePayload.profile.employeeId;
-        }
-        if (req.body.name && !req.body.employeeName) {
-            updatePayload.employeeName = req.body.name;
-        }
-        if (req.body.role && !req.body.employeeRole) {
-            updatePayload.employeeRole = req.body.role;
-        }
-        if (req.body.employeeDepartment && !req.body.department) {
-            updatePayload.department = req.body.employeeDepartment;
+        const isObjectId = mongoose.Types.ObjectId.isValid(id);
+
+        // Search Employee collection
+        const employeeFilters = [];
+
+        if (isObjectId) {
+            employeeFilters.push({ _id: id });
         }
 
-        if (mongoose.Types.ObjectId.isValid(id)) {
-            updated = await Employee.findByIdAndUpdate(id, { $set: updatePayload }, { new: true });
-        }
-        if (!updated) {
-            updated = await Employee.findOneAndUpdate(
-                { $or: [{ _id: id }, { email: id.toLowerCase() }, { empId: id }] },
-                { $set: updatePayload },
-                { new: true }
+        employeeFilters.push(
+            { email: id.toLowerCase() },
+            { empId: id }
+        );
+
+        let employee = await Employee.findOne({
+            $or: employeeFilters,
+        }).populate("tasks");
+
+        // Search User collection if Employee was not found
+        if (!employee) {
+            const userFilters = [];
+
+            if (isObjectId) {
+                userFilters.push({ _id: id });
+            }
+
+            userFilters.push(
+                { email: id.toLowerCase() },
+                { "profile.empId": id }
             );
+
+            const userDoc = await User.findOne({
+                $or: userFilters,
+            }).select("-password");
+
+            if (userDoc) {
+                const user = userDoc.toObject();
+
+                employee = {
+                    ...user,
+                    id: user._id,
+                    _id: user._id,
+                    employeeName: user.name || "",
+                    employeeRole: user.profile?.designation || user.role || "Employee",
+                    contact: user.phone || user.profile?.phone || "",
+                    email: user.email,
+                    department: user.department || user.profile?.department || "",
+                    location: user.profile?.workLocation || "",
+                    joinDate: user.profile?.joiningDate || null,
+                    salary: user.salary || user.profile?.salary || {},
+                    profile: {
+                        ...(user.profile || {}),
+                        salary: user.salary || user.profile?.salary || {},
+                    },
+                };
+            }
+        } else {
+            // Merge linked User information with Employee information
+            const employeeObject = employee.toObject();
+
+            const userDoc = await User.findOne({
+                email: employee.email.toLowerCase(),
+            }).select("-password");
+
+            if (userDoc) {
+                const user = userDoc.toObject();
+
+                const mergedSalary = {
+                    ...(employeeObject.salary || {}),
+                    ...(user.salary || {}),
+                    ...(employeeObject.profile?.salary || {}),
+                    ...(user.profile?.salary || {}),
+                };
+
+                const mergedProfile = {
+                    ...(user.profile || {}),
+                    ...(employeeObject.profile || {}),
+                };
+
+                employee = {
+                    ...employeeObject,
+                    salary: mergedSalary,
+                    bankDetails:
+                        employeeObject.bankDetails ||
+                        user.profile?.bankDetails ||
+                        {},
+                    profile: {
+                        ...mergedProfile,
+                        bankDetails: {
+                            ...(user.profile?.bankDetails || {}),
+                            ...(employeeObject.profile?.bankDetails || {}),
+                        },
+                        salary: mergedSalary,
+                    },
+                };
+            } else {
+                employee = employeeObject;
+            }
         }
 
-        // Also update User collection if exists
-        try {
-            const User = require("../models/User");
-            const userUpdate = {};
-            if (req.body.name || req.body.employeeName) {
-                userUpdate["name"] = req.body.name || req.body.employeeName;
-            }
-            if (req.body.role || req.body.employeeRole) {
-                userUpdate["role"] = (req.body.role || req.body.employeeRole) === "admin" || (req.body.role || req.body.employeeRole) === "Admin" ? "Admin" : "Employee";
-            }
-            if (req.body.notes !== undefined || req.body.description !== undefined) {
-                userUpdate["profile.description"] = req.body.notes || req.body.description;
-            }
-            if (req.body.contact || req.body.phone) {
-                userUpdate["phone"] = req.body.contact || req.body.phone;
-                userUpdate["profile.phone"] = req.body.contact || req.body.phone;
-            }
-            if (req.body.department || req.body.employeeDepartment) {
-                userUpdate["department"] = req.body.department || req.body.employeeDepartment;
-                userUpdate["profile.department"] = req.body.department || req.body.employeeDepartment;
-            }
-            if (req.body.status) {
-                userUpdate["status"] = req.body.status;
-            }
-            if (req.body.location || req.body.workLocation) {
-                userUpdate["profile.workLocation"] = req.body.location || req.body.workLocation;
-            }
-
-            // Sync personal details
-            if (req.body.dob) userUpdate["profile.dob"] = req.body.dob;
-            if (req.body.gender) userUpdate["profile.gender"] = req.body.gender;
-            if (req.body.emergencyNo) userUpdate["profile.emergencyNo"] = req.body.emergencyNo;
-            if (req.body.address) userUpdate["profile.address"] = req.body.address;
-            if (req.body.salary) {
-                userUpdate["profile.salary"] = req.body.salary;
-                userUpdate["salary"] = req.body.salary;
-            }
-            if (req.body.profile) {
-                Object.keys(req.body.profile).forEach((k) => {
-                    userUpdate[`profile.${k}`] = req.body.profile[k];
-                });
-            }
-
-            // Sync bank details
-            if (req.body.bankDetails) {
-                userUpdate["profile.bankDetails"] = req.body.bankDetails;
-            }
-
-            if (Object.keys(userUpdate).length > 0) {
-                await User.findOneAndUpdate(
-                    { email: (updated?.email || "").toLowerCase() },
-                    { $set: userUpdate }
-                );
-            }
-        } catch (userSyncErr) {
-            console.warn("User sync warning on employee update:", userSyncErr.message);
+        if (!employee) {
+            return res.status(404).json({
+                success: false,
+                message: "Employee not found.",
+            });
         }
 
-        res.status(200).json({ success: true, message: "Employee updated successfully", data: updated });
+        return res.status(200).json({
+            success: true,
+            data: employee,
+        });
+
     } catch (error) {
-        res.status(500).json({ success: false, message: error.message });
+        console.error("Get single employee error:", error);
+
+        return res.status(500).json({
+            success: false,
+            message: error.message,
+        });
     }
 });
 
+// =====================================================
+// UPDATE EMPLOYEE SALARY
+// =====================================================
+
+router.put(
+    "/:id/salary",
+    require("../controllers/authController").updateUserSalary
+);
+
+// =====================================================
+// UPDATE EMPLOYEE AND LINKED USER
+// =====================================================
+
+router.put("/:id", async (req, res) => {
+    const id = String(req.params.id || "").trim();
+
+    console.log("EMPLOYEE UPDATE ROUTE HIT:", id);
+
+    try {
+        const body = req.body || {};
+
+        const incomingProfile =
+            body.profile && typeof body.profile === "object"
+                ? { ...body.profile }
+                : {};
+
+        const pick = (...values) =>
+            values.find((value) => value !== undefined);
+
+        const isObjectId = mongoose.Types.ObjectId.isValid(id);
+
+        // -------------------------------------------------
+        // 1. FIND EMPLOYEE
+        // -------------------------------------------------
+
+        const employeeFilters = [];
+
+        if (isObjectId) {
+            employeeFilters.push({ _id: id });
+        }
+
+        employeeFilters.push(
+            { email: id.toLowerCase() },
+            { empId: id }
+        );
+
+        let employee = await Employee.findOne({
+            $or: employeeFilters,
+        });
+
+        // -------------------------------------------------
+        // 2. FIND LINKED USER
+        // -------------------------------------------------
+
+        let user = null;
+
+        if (isObjectId) {
+            user = await User.findById(id);
+        }
+
+        if (!user) {
+            const userFilters = [];
+
+            if (isObjectId) {
+                userFilters.push({ _id: id });
+            }
+
+            userFilters.push(
+                { email: id.toLowerCase() },
+                { "profile.empId": id }
+            );
+
+            user = await User.findOne({
+                $or: userFilters,
+            });
+        }
+
+        // Search User using Employee email
+        if (!user && employee?.email) {
+            user = await User.findOne({
+                email: employee.email.toLowerCase(),
+            });
+        }
+
+        // Search Employee using User email
+        if (!employee && user?.email) {
+            employee = await Employee.findOne({
+                email: user.email.toLowerCase(),
+            });
+        }
+
+        console.log("Employee/User lookup result:", {
+            requestedId: id,
+            employeeFound: Boolean(employee),
+            employeeDocumentId: employee?._id || null,
+            userFound: Boolean(user),
+            userDocumentId: user?._id || null,
+        });
+
+        // Neither record exists
+        if (!employee && !user) {
+            return res.status(404).json({
+                success: false,
+                message: "Employee and linked User record not found.",
+                data: null,
+            });
+        }
+
+        // -------------------------------------------------
+        // 3. RESOLVE FORM VALUES
+        // -------------------------------------------------
+
+        const employeeName = pick(
+            body.employeeName,
+            body.name
+        );
+
+        const bodyRole = body.role;
+
+        const isAccountRole =
+            bodyRole !== undefined &&
+            ["admin", "employee"].includes(
+                String(bodyRole).trim().toLowerCase()
+            );
+
+        const employeeRole = pick(
+            body.employeeRole,
+            incomingProfile.designation,
+            isAccountRole ? undefined : bodyRole
+        );
+
+        const department = pick(
+            body.department,
+            body.employeeDepartment,
+            incomingProfile.department
+        );
+
+        const contact = pick(
+            body.contact,
+            body.phone,
+            incomingProfile.phone
+        );
+
+        const email = pick(body.email);
+
+        const location = pick(
+            body.location,
+            body.workLocation,
+            incomingProfile.workLocation
+        );
+
+        const joinDate = pick(body.joinDate);
+
+        const dob = pick(
+            body.dob,
+            incomingProfile.dob
+        );
+
+        const gender = pick(
+            body.gender,
+            incomingProfile.gender
+        );
+
+        const emergencyNo = pick(
+            body.emergencyNo,
+            incomingProfile.emergencyNo
+        );
+
+        const address = pick(
+            body.address,
+            incomingProfile.address
+        );
+
+        const notes = pick(
+            body.notes,
+            body.description,
+            incomingProfile.description
+        );
+
+        // -------------------------------------------------
+        // 4. PREPARE EMPLOYEE UPDATE
+        // -------------------------------------------------
+
+        const employeeUpdate = {};
+
+        if (employeeName !== undefined) {
+            employeeUpdate.employeeName = employeeName;
+        }
+
+        if (employeeRole !== undefined) {
+            employeeUpdate.employeeRole = employeeRole;
+        }
+
+        if (department !== undefined) {
+            employeeUpdate.department = department;
+        }
+
+        if (contact !== undefined) {
+            employeeUpdate.contact = contact;
+        }
+
+        if (email !== undefined) {
+            employeeUpdate.email = String(email).trim().toLowerCase();
+        }
+
+        if (location !== undefined) {
+            employeeUpdate.location = location;
+        }
+
+        if (joinDate !== undefined) {
+            employeeUpdate.joinDate = joinDate || null;
+        }
+
+        if (notes !== undefined) {
+            employeeUpdate.notes = notes;
+        }
+
+        if (body.status !== undefined) {
+            employeeUpdate.status = body.status;
+        }
+
+        if (body.sme !== undefined) {
+            employeeUpdate.sme = body.sme;
+        }
+
+        if (body.salary !== undefined) {
+            employeeUpdate.salary = body.salary;
+        }
+
+        // Preserve existing Employee profile fields
+        const employeeProfile = {
+            ...(employee?.profile || {}),
+            ...incomingProfile,
+        };
+
+        // Employee ID must not be changed
+        delete employeeProfile.empId;
+        delete employeeProfile.employeeId;
+
+        const personalProfileFields = {
+            dob: dob === "" ? null : dob,
+            gender,
+            emergencyNo,
+            address,
+            phone: contact,
+            department,
+            workLocation: location,
+            description: notes,
+        };
+
+        Object.entries(personalProfileFields).forEach(([key, value]) => {
+            if (value !== undefined) {
+                employeeProfile[key] = value;
+            }
+        });
+
+        // -------------------------------------------------
+        // 5. PREPARE BANK DETAILS
+        // -------------------------------------------------
+
+        const bankDetailsProvided =
+            body.bankDetails !== undefined ||
+            incomingProfile.bankDetails !== undefined;
+
+        let mergedBankDetails = null;
+
+        if (bankDetailsProvided) {
+            const existingBankDetails = {
+                ...(employee?.bankDetails || {}),
+                ...(employee?.profile?.bankDetails || {}),
+            };
+
+            const formBankDetails = {
+                ...(incomingProfile.bankDetails || {}),
+                ...(body.bankDetails || {}),
+            };
+
+            mergedBankDetails = {
+                ...existingBankDetails,
+                ...formBankDetails,
+            };
+
+            employeeUpdate.bankDetails = mergedBankDetails;
+            employeeProfile.bankDetails = mergedBankDetails;
+        }
+
+        const profileHasUpdates =
+            Object.keys(incomingProfile).length > 0 ||
+            dob !== undefined ||
+            gender !== undefined ||
+            emergencyNo !== undefined ||
+            address !== undefined ||
+            contact !== undefined ||
+            department !== undefined ||
+            location !== undefined ||
+            notes !== undefined ||
+            bankDetailsProvided;
+
+        if (profileHasUpdates) {
+            employeeUpdate.profile = employeeProfile;
+        }
+
+        // -------------------------------------------------
+        // 6. SAVE EMPLOYEE DOCUMENT
+        // -------------------------------------------------
+
+        let updatedEmployee = employee;
+
+        if (employee && Object.keys(employeeUpdate).length > 0) {
+            updatedEmployee = await Employee.findByIdAndUpdate(
+                employee._id,
+                {
+                    $set: employeeUpdate,
+                },
+                {
+                    returnDocument: "after",
+                    runValidators: true,
+                }
+            );
+
+            if (!updatedEmployee) {
+                throw new Error("Employee document update failed.");
+            }
+        }
+
+        // -------------------------------------------------
+        // 7. PREPARE LINKED USER UPDATE
+        // -------------------------------------------------
+
+        const userUpdate = {};
+
+        if (employeeName !== undefined) {
+            userUpdate.name = employeeName;
+        }
+
+        if (email !== undefined) {
+            userUpdate.email = String(email).trim().toLowerCase();
+        }
+
+        if (contact !== undefined) {
+            userUpdate.phone = contact;
+            userUpdate["profile.phone"] = contact;
+        }
+
+        if (department !== undefined) {
+            userUpdate.department = department;
+            userUpdate["profile.department"] = department;
+        }
+
+        if (employeeRole !== undefined) {
+            userUpdate["profile.designation"] = employeeRole;
+        }
+
+        if (location !== undefined) {
+            userUpdate["profile.workLocation"] = location;
+        }
+
+        if (notes !== undefined) {
+            userUpdate["profile.description"] = notes;
+        }
+
+        if (dob !== undefined) {
+            userUpdate["profile.dob"] = dob || null;
+        }
+
+        if (gender !== undefined) {
+            const normalizedGender = String(gender)
+                .trim()
+                .toLowerCase();
+
+            userUpdate["profile.gender"] =
+                normalizedGender === "other"
+                    ? "others"
+                    : ["male", "female", "others", ""].includes(
+                        normalizedGender
+                    )
+                        ? normalizedGender
+                        : "";
+        }
+
+        if (emergencyNo !== undefined) {
+            userUpdate["profile.emergencyNo"] = emergencyNo;
+        }
+
+        if (address !== undefined) {
+            userUpdate["profile.address"] = address;
+        }
+
+        if (joinDate !== undefined) {
+            userUpdate["profile.joiningDate"] = joinDate || null;
+        }
+
+        // User role only accepts Admin or Employee
+        if (isAccountRole) {
+            userUpdate.role =
+                String(bodyRole).trim().toLowerCase() === "admin"
+                    ? "Admin"
+                    : "Employee";
+        }
+
+        // User status only accepts Active or Suspended
+        if (["Active", "Suspended"].includes(body.status)) {
+            userUpdate.status = body.status;
+        }
+
+        // Sync bank details
+        if (bankDetailsProvided) {
+            userUpdate["profile.bankDetails"] = {
+                ...(user?.profile?.bankDetails || {}),
+                ...(mergedBankDetails || {}),
+            };
+        }
+
+        const salary = pick(
+            body.salary,
+            incomingProfile.salary
+        );
+
+        if (salary !== undefined) {
+            userUpdate.salary = salary;
+            userUpdate["profile.salary"] = salary;
+        }
+
+        // -------------------------------------------------
+        // 8. SAVE LINKED USER DOCUMENT
+        // -------------------------------------------------
+
+        let updatedUser = user;
+
+        if (user && Object.keys(userUpdate).length > 0) {
+            updatedUser = await User.findByIdAndUpdate(
+                user._id,
+                {
+                    $set: userUpdate,
+                },
+                {
+                    returnDocument: "after",
+                    runValidators: true,
+                }
+            );
+
+            if (!updatedUser) {
+                throw new Error("Linked User document update failed.");
+            }
+        }
+
+        // -------------------------------------------------
+        // 9. RETURN RESPONSE
+        // -------------------------------------------------
+
+        return res.status(200).json({
+            success: true,
+            message: "Employee details updated successfully.",
+            data: updatedEmployee || updatedUser,
+            employee: updatedEmployee,
+            user: updatedUser,
+        });
+
+    } catch (error) {
+        console.error("Employee update error:", error);
+
+        const statusCode =
+            error.name === "ValidationError" ||
+            error.name === "CastError"
+                ? 400
+                : 500;
+
+        return res.status(statusCode).json({
+            success: false,
+            message: error.message || "Failed to update employee.",
+            data: null,
+        });
+    }
+});
+
+// =====================================================
 // DELETE EMPLOYEE
+// =====================================================
+
 router.delete("/:id", async (req, res) => {
     try {
-        const mongoose = require("mongoose");
-        const id = req.params.id;
+        const id = String(req.params.id || "").trim();
+
         let deleted = null;
 
         if (mongoose.Types.ObjectId.isValid(id)) {
             deleted = await Employee.findByIdAndDelete(id);
         }
+
         if (!deleted) {
             deleted = await Employee.findOneAndDelete({
-                $or: [{ _id: id }, { email: id }]
+                $or: [
+                    { email: id.toLowerCase() },
+                    { empId: id },
+                ],
             });
         }
 
-        // Also remove from User collection if present
-        try {
-            const User = require("../models/User");
-            if (mongoose.Types.ObjectId.isValid(id)) {
-                await User.findByIdAndDelete(id);
-            } else {
-                await User.findOneAndDelete({ email: id });
-            }
-        } catch (_) {}
+        // Also remove linked User
+        const userFilters = [];
 
-        res.status(200).json({ success: true, message: "Employee deleted successfully" });
-    } catch (error) {
-        res.status(500).json({ success: false, message: error.message });
-    }
-});
-// GET SINGLE EMPLOYEE
-router.get("/:id", async (req, res) => {
-    try {
-        const employee = await Employee.findById(req.params.id)
-            .populate("tasks");
+        if (mongoose.Types.ObjectId.isValid(id)) {
+            userFilters.push({ _id: id });
+        }
 
-        if (!employee) {
+        userFilters.push(
+            { email: deleted?.email?.toLowerCase() || id.toLowerCase() },
+            { "profile.empId": id }
+        );
+
+        const deletedUser = await User.findOneAndDelete({
+            $or: userFilters,
+        });
+
+        if (!deleted && !deletedUser) {
             return res.status(404).json({
                 success: false,
-                message: "Employee not found",
+                message: "Employee not found.",
             });
         }
 
-        res.status(200).json(employee);
+        return res.status(200).json({
+            success: true,
+            message: "Employee deleted successfully.",
+        });
 
     } catch (error) {
-        res.status(500).json({
+        console.error("Delete employee error:", error);
+
+        return res.status(500).json({
             success: false,
-            message: error.message,
+            message: error.message || "Failed to delete employee.",
         });
     }
 });
-// UPDATE EMPLOYEE
-router.put("/:id", async (req, res) => {
-    try {
-        const updatedEmployee =
-            await Employee.findByIdAndUpdate(
-                req.params.id,
-                {
-                    employeeName: req.body.employeeName,
-                    employeeRole: req.body.employeeRole,
-                    contact: req.body.contact,
-                    email: req.body.email,
-                    location: req.body.location,
-                    joinDate: req.body.joinDate,
-                    notes: req.body.notes,
-                },
-                {
-                    new: true,
-                    runValidators: true,
-                }
-            );
 
-        if (!updatedEmployee) {
-            return res.status(404).json({
-                success: false,
-                message: "Employee not found",
-            });
-        }
-
-        res.status(200).json(updatedEmployee);
-
-    } catch (error) {
-        res.status(500).json({
-            success: false,
-            message: error.message,
-        });
-    }
-});
 module.exports = router;

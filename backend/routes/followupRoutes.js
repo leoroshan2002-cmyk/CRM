@@ -144,7 +144,7 @@ router.post("/", async (req, res) => {
         const notif = await Notification.create({
           title: `New Follow-up Assigned: ${followup.clientName || "Client"}`,
           sub: "Follow-up Management",
-          notificationType: "General",
+          notificationType: "Follow-up",
           employeeId: String(targetEmp),
         });
 

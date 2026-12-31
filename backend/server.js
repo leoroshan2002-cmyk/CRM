@@ -247,6 +247,7 @@ const startServer = async () => {
       console.log(`Server running on port ${PORT}`);
       // console.log("Connected to database with WebSocket support");
       // Followup reminder scheduler disabled per user request to avoid duplicate notifications
+      startFollowupReminderScheduler();
       startAttendancePhotoCleanupScheduler();
       startRecycleBinCleanupScheduler();
     });

@@ -209,7 +209,7 @@ const useEmployees = () => {
                 body: JSON.stringify(updatedData),
             });
             const data = await response.json();
-            if (!response.ok) {
+            if (!response.ok|| data.success === false || !data.data) {
                 throw new Error(data.message || "Failed to update employee");
             }
             await fetchEmployees();

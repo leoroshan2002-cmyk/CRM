@@ -6,14 +6,11 @@ const mongoose = require("mongoose");
 let schedulerStarted = false;
 let schedulerRunning = false;
 
-/**
- * Checks for follow-ups due for reminder every 60 seconds
- */
 const checkFollowupReminders = async () => {
-  // Skip if already running or database not connected
   if (schedulerRunning) return;
+
   if (mongoose.connection.readyState !== 1) {
-    console.warn("[FollowupScheduler] Database not connected, skipping check");
+    console.warn("[FollowupScheduler] Database not connected");
     return;
   }
 
@@ -21,77 +18,109 @@ const checkFollowupReminders = async () => {
 
   try {
     const io = getIO();
-    const todayStr = new Date().toISOString().split("T")[0]; // YYYY-MM-DD
     const now = new Date();
+    const todayStr = now.toISOString().split("T")[0];
 
-    // Query non-completed followups where reminder hasn't been sent yet
     const pendingFollowups = await Followup.find({
       status: { $ne: "Completed" },
       isCompleted: { $ne: true },
       reminderSent: { $ne: true },
-    }).maxTimeMS(5000); // 5 second timeout instead of default 10
+      assignedTo: { $exists: true, $nin: ["", null] },
+    }).maxTimeMS(5000);
 
     for (const item of pendingFollowups) {
-      let isDue = false;
+      let isOverdue = false;
 
-      // Robust check for date, nextFollowupDate, or fallback to today
-      if (item.date) {
-        const itemDateStr = String(item.date).split("T")[0];
-        // If date format is YYYY-MM-DD or earlier
-        if (itemDateStr <= todayStr) {
-          isDue = true;
+      // Prefer nextFollowupDate when available.
+      if (item.nextFollowupDate) {
+        const dueDate = new Date(item.nextFollowupDate);
+        isOverdue = !isNaN(dueDate.getTime()) && dueDate < now;
+      } else if (item.date) {
+        const dateValue = String(item.date).trim();
+
+        // Date-only values become overdue after that calendar day.
+        if (/^\d{4}-\d{2}-\d{2}$/.test(dateValue)) {
+          isOverdue = dateValue < todayStr;
         } else {
-          // Try parsing date string
-          const parsed = new Date(item.date);
-          if (!isNaN(parsed.getTime()) && parsed <= now) {
-            isDue = true;
-          }
+          const dueDate = new Date(dateValue);
+          isOverdue = !isNaN(dueDate.getTime()) && dueDate < now;
         }
-      } else if (item.nextFollowupDate) {
-        if (new Date(item.nextFollowupDate) <= now) {
-          isDue = true;
-        }
-      } else {
-        // Fallback: If no date specified, pending followup is due for today
-        isDue = true;
       }
 
-      if (isDue) {
-        const notifTitle = `⏰ Follow-up Reminder: ${item.clientName || "Client"}`;
-        const notifMsg = `Follow-up (${item.type || "Call"}) scheduled for ${item.followupTime || "Today"} with ${item.clientName}.`;
+      // Do not notify for today's or future follow-ups.
+      if (!isOverdue) continue;
 
-        // Create Notification record for assigned employee
-        if (item.assignedTo) {
-          try {
-            const notif = await Notification.create({
-              title: notifTitle,
-              sub: notifMsg,
-              notificationType: "General",
-              employeeId: String(item.assignedTo),
-            });
+      // Claim this follow-up first to prevent duplicate notifications.
+      const claimedFollowup = await Followup.findOneAndUpdate(
+        {
+          _id: item._id,
+          reminderSent: { $ne: true },
+        },
+        {
+          $set: { reminderSent: true },
+        },
+        { new: true }
+      );
 
-            if (io) {
-              io.to(`user_${item.assignedTo}`).emit("newNotification", notif);
-            }
-          } catch (nErr) {
-            console.warn("Error creating reminder notification:", nErr.message);
-          }
+      if (!claimedFollowup) continue;
+
+      try {
+        const employeeId = String(item.assignedTo);
+
+        const notif = await Notification.create({
+          title: `⚠️ Overdue Follow-up: ${item.clientName || "Client"}`,
+          sub: `Your follow-up (${item.type || "Call"}) is overdue. Please update its status.`,
+          notificationType: "Follow-up",
+          employeeId,
+        });
+
+        if (io) {
+          io.to(`user_${employeeId}`).emit("newNotification", notif);
         }
 
-        // Mark reminderSent as true so it doesn't duplicate
-        await Followup.findByIdAndUpdate(item._id, { reminderSent: true });
-        console.log(`[FollowupScheduler] Reminder sent for Follow-up: ${item.clientName} (${item._id})`);
+        console.log(
+          `[FollowupScheduler] Overdue notification sent: ${item.clientName} (${item._id})`
+        );
+      } catch (notificationError) {
+        // Allow the scheduler to retry if notification creation fails.
+        await Followup.findByIdAndUpdate(item._id, {
+          $set: { reminderSent: false },
+        });
+
+        console.error(
+          "[FollowupScheduler] Notification creation failed:",
+          notificationError.message
+        );
       }
     }
   } catch (error) {
-    console.error("[FollowupScheduler] Error in checkFollowupReminders:", error.message);
+    console.error(
+      "[FollowupScheduler] Scheduler error:",
+      error.message
+    );
   } finally {
     schedulerRunning = false;
   }
 };
 
 const startFollowupReminderScheduler = () => {
-  console.log("⏰ [FollowupScheduler] Automated background follow-up scheduler disabled (Page notifications active).");
+  if (schedulerStarted) {
+    console.log("[FollowupScheduler] Already running");
+    return;
+  }
+
+  schedulerStarted = true;
+
+  console.log("[FollowupScheduler] Overdue follow-up scheduler started");
+
+  // Check once when the server starts.
+  checkFollowupReminders();
+
+  // Then check every 60 seconds.
+  setInterval(checkFollowupReminders, 60 * 1000);
 };
 
-module.exports = { startFollowupReminderScheduler, checkFollowupReminders };
+module.exports = {
+  startFollowupReminderScheduler,
+  checkFollowupReminders,
+};

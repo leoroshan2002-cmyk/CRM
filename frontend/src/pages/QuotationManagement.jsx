@@ -28,6 +28,7 @@ import {
 import quotationApi from "../services/quotationApi.js";
 import { apiUrl } from "../config/api.js";
 import { useAuth } from "../context/AuthContext.jsx";
+import QuotationTemplatePage from "./QuotationTemplatePage.jsx";
 
 const STATUS_OPTIONS = [
   "Draft",
@@ -868,6 +869,28 @@ export default function QuotationManagement() {
     }
   };
 
+  const handleTemplateSave = async (payload) => {
+    try {
+      const apiResult = await quotationApi.create(payload);
+      if (apiResult?.success === false || apiResult?.ok === false) {
+        throw new Error(apiResult.message || "The server could not save this quotation.");
+      }
+      await loadQuotations();
+      toast.success("Quotation created successfully.");
+      navigateToQuotationPath();
+      return true;
+    } catch (error) {
+      console.error("Template quotation save failed:", error);
+      const message =
+        error?.response?.data?.message ||
+        error?.response?.data?.error ||
+        error?.message ||
+        "Unable to save quotation. Please check the server and try again.";
+      toast.error(message);
+      return false;
+    }
+  };
+
   const handleEdit = (quotation) => {
     setSelectedId(quotation._id || quotation.id);
     setForm({
@@ -1195,6 +1218,25 @@ export default function QuotationManagement() {
   );
 
   const renderCreate = () => {
+    const templateType = currentPath.includes("/create/standard")
+      ? "standard"
+      : currentPath.includes("/create/product")
+        ? "product"
+        : currentPath.includes("/create/maintenance")
+          ? "maintenance"
+          : "";
+
+    if (templateType) {
+      return (
+        <QuotationTemplatePage
+          templateType={templateType}
+          clients={clients}
+          onBack={() => navigateToQuotationPath("/templates")}
+          onSave={handleTemplateSave}
+        />
+      );
+    }
+
     const totals = calculateTotals(form.items, form.additionalCharges);
 
     return (
@@ -1464,16 +1506,44 @@ export default function QuotationManagement() {
   const renderTemplates = () => (
     <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
       <h2 className="text-xl font-bold text-slate-900">Quotation Templates</h2>
+      <p className="mt-1 text-sm text-slate-500">Choose a template to open its dedicated quotation form.</p>
       <div className="mt-4 grid gap-4 md:grid-cols-2 xl:grid-cols-3">
         {[
-          { name: "Standard Proposal", description: "General quotation for services and onboarding" },
-          { name: "Product Quote", description: "Catalog and product-focused quote layout" },
-          { name: "Maintenance Contract", description: "Support-based recurring revenue quotation" },
+          {
+            slug: "standard",
+            name: "Standard Proposal",
+            description: "For IT projects, services, scope of work and deliverables.",
+            theme: "border-blue-200 bg-blue-50 text-blue-700",
+          },
+          {
+            slug: "product",
+            name: "Product Quote",
+            description: "For products, SKU, specifications, quantity and delivery pricing.",
+            theme: "border-violet-200 bg-violet-50 text-violet-700",
+          },
+          {
+            slug: "maintenance",
+            name: "Maintenance Contract",
+            description: "For AMC, service coverage, SLA and recurring support charges.",
+            theme: "border-emerald-200 bg-emerald-50 text-emerald-700",
+          },
         ].map((template) => (
-          <div key={template.name} className="rounded-2xl border border-slate-200 bg-slate-50 p-4">
-            <p className="text-lg font-semibold text-slate-900">{template.name}</p>
-            <p className="mt-2 text-sm text-slate-600">{template.description}</p>
-            <button onClick={() => navigateToQuotationPath("/create")} className="mt-4 rounded-xl bg-blue-600 px-3 py-2 text-sm font-medium text-white">Use Template</button>
+          <div key={template.slug} className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
+            <span className={`inline-flex rounded-full border px-3 py-1 text-xs font-semibold ${template.theme}`}>
+              {template.name}
+            </span>
+            <p className="mt-3 text-sm leading-6 text-slate-600">{template.description}</p>
+            <button
+              type="button"
+              onClick={() => {
+                setSelectedId("");
+                setForm(buildBlankForm());
+                navigateToQuotationPath(`/create/${template.slug}`);
+              }}
+              className="mt-4 w-full rounded-xl bg-blue-600 px-3 py-2.5 text-sm font-semibold text-white transition hover:bg-blue-700"
+            >
+              Use Template
+            </button>
           </div>
         ))}
       </div>

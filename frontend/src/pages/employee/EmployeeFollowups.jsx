@@ -14,6 +14,8 @@ import {
   Building2,
   BellRing,
   History,
+  Bell,
+  X,
 } from "lucide-react";
 
 import { apiUrl } from "../../config/api";
@@ -25,7 +27,21 @@ export default function EmployeeFollowups() {
   const [loading, setLoading] = useState(true);
   const [savingId, setSavingId] = useState(null);
 
+  // NOTIFICATION STATES
+  const [notifications, setNotifications] = useState([]);
+  const [showNotifications, setShowNotifications] = useState(false);
+
   const { user } = useAuth();
+
+  // LOGGED-IN EMPLOYEE ID
+  const currentUserId =
+    user?.employeeId?._id ||
+    user?.employeeId ||
+    user?.uid ||
+    user?.id ||
+    user?._id ||
+    user?.employee?._id ||
+    "";
 
   // FETCH ONLY LOGGED-IN EMPLOYEE'S FOLLOWUPS
   const fetchFollowups = async () => {
@@ -74,7 +90,7 @@ export default function EmployeeFollowups() {
     }
   };
 
-  // INITIAL LOAD AND SOCKET SYNC
+  // INITIAL LOAD AND FOLLOWUP SOCKET SYNC
   useEffect(() => {
     fetchFollowups();
 
@@ -92,6 +108,128 @@ export default function EmployeeFollowups() {
       socket.off("followupUpdated", handleSync);
     };
   }, []);
+
+  // FETCH EMPLOYEE NOTIFICATIONS
+  useEffect(() => {
+    if (!currentUserId) return;
+
+    let isMounted = true;
+
+    const fetchNotifications = async () => {
+      try {
+        const res = await fetch(
+          apiUrl(
+            `/notification?employeeId=${encodeURIComponent(currentUserId)}`
+          )
+        );
+
+        if (!res.ok) {
+          throw new Error("Failed to fetch notifications");
+        }
+
+        const data = await res.json();
+
+        if (isMounted) {
+          setNotifications(
+            Array.isArray(data)
+              ? data
+              : Array.isArray(data?.data)
+                ? data.data
+                : []
+          );
+        }
+      } catch (error) {
+        console.error("Notification fetching failed:", error);
+      }
+    };
+
+    const joinEmployeeRoom = () => {
+      socket.emit("joinUser", String(currentUserId));
+    };
+
+    const handleNewNotification = (notification) => {
+      if (!notification) return;
+
+      if (
+        notification.employeeId &&
+        String(notification.employeeId) !== String(currentUserId)
+      ) {
+        return;
+      }
+
+      // Only accept follow-up notifications on this page
+      if (notification.notificationType !== "Follow-up") return;
+
+      if (isMounted) {
+        setNotifications((previous) => {
+          if (
+            notification._id &&
+            previous.some((item) => item._id === notification._id)
+          ) {
+            return previous;
+          }
+
+          return [notification, ...previous];
+        });
+      }
+    };
+
+    fetchNotifications();
+
+    if (socket) {
+      if (socket.connected) {
+        joinEmployeeRoom();
+      }
+
+      socket.on("connect", joinEmployeeRoom);
+      socket.on("newNotification", handleNewNotification);
+    }
+
+    return () => {
+      isMounted = false;
+
+      if (socket) {
+        socket.off("connect", joinEmployeeRoom);
+        socket.off("newNotification", handleNewNotification);
+      }
+    };
+  }, [currentUserId]);
+
+  // SHOW ONLY FOLLOW-UP NOTIFICATIONS
+  const followupNotifications = notifications.filter(
+    (item) => item.notificationType === "Follow-up"
+  );
+
+  // UNREAD NOTIFICATION COUNT
+  const unreadCount = followupNotifications.filter(
+    (item) => !item.isRead
+  ).length;
+
+  // MARK NOTIFICATION AS READ
+  const markNotificationAsRead = async (notificationId) => {
+    try {
+      const res = await fetch(
+        apiUrl(`/notification/${notificationId}/read`),
+        {
+          method: "PATCH",
+        }
+      );
+
+      if (!res.ok) {
+        throw new Error("Failed to mark notification as read");
+      }
+
+      setNotifications((previous) =>
+        previous.map((item) =>
+          item._id === notificationId
+            ? { ...item, isRead: true }
+            : item
+        )
+      );
+    } catch (error) {
+      console.error("Mark notification as read failed:", error);
+    }
+  };
 
   if (!user) {
     return null;
@@ -243,17 +381,135 @@ export default function EmployeeFollowups() {
           </div>
         </div>
 
-        {/* SEARCH */}
-        <div className="flex items-center border border-gray-300 bg-gray-50 rounded-xl px-3 py-2.5 w-full lg:w-80">
-          <Search size={17} className="text-gray-500 shrink-0" />
+        {/* NOTIFICATION BUTTON AND SEARCH */}
+        <div className="flex items-center gap-3 w-full lg:w-auto">
 
-          <input
-            type="text"
-            placeholder="Search by client or company..."
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-            className="ml-2 w-full outline-none text-sm bg-transparent text-gray-800 placeholder-gray-400"
-          />
+          {/* NOTIFICATION BELL */}
+          <div className="relative shrink-0">
+
+            <button
+              type="button"
+              onClick={() => setShowNotifications((prev) => !prev)}
+              className="relative w-11 h-11 flex items-center justify-center rounded-xl border border-gray-200 bg-white hover:bg-blue-50 transition"
+            >
+              <Bell className="w-5 h-5 text-[#2563a9]" />
+
+              {unreadCount > 0 && (
+                <span className="absolute -top-1 -right-1 min-w-5 h-5 px-1 rounded-full bg-red-500 text-white text-[10px] font-bold flex items-center justify-center">
+                  {unreadCount > 99 ? "99+" : unreadCount}
+                </span>
+              )}
+            </button>
+
+            {/* NOTIFICATION DROPDOWN */}
+            {showNotifications && (
+              <div className="absolute right-0 top-14 z-50 w-[320px] sm:w-[380px] max-h-[450px] overflow-y-auto bg-white border border-gray-200 rounded-xl shadow-xl">
+
+                <div className="flex items-center justify-between p-4 border-b border-gray-100">
+
+                  <div>
+                    <h3 className="font-bold text-[#0b2b57]">
+                      Notifications
+                    </h3>
+
+                    <p className="text-xs text-gray-500 mt-1">
+                      Your follow-up updates and reminders
+                    </p>
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={() => setShowNotifications(false)}
+                    className="p-1 rounded-lg hover:bg-gray-100"
+                  >
+                    <X size={18} />
+                  </button>
+
+                </div>
+
+                {followupNotifications.length === 0 ? (
+
+                  <div className="p-8 text-center">
+                    <Bell className="w-9 h-9 text-gray-300 mx-auto mb-3" />
+
+                    <p className="text-sm font-semibold text-gray-600">
+                      No notifications yet
+                    </p>
+
+                    <p className="text-xs text-gray-400 mt-1">
+                      New assignments and overdue reminders will appear here.
+                    </p>
+                  </div>
+
+                ) : (
+
+                  <div>
+                    {followupNotifications.map((item) => (
+                      <button
+                        type="button"
+                        key={item._id}
+                        onClick={() => {
+                          if (!item.isRead && item._id) {
+                            markNotificationAsRead(item._id);
+                          }
+                        }}
+                        className={`w-full text-left p-4 border-b border-gray-100 hover:bg-blue-50 transition ${
+                          !item.isRead ? "bg-blue-50/50" : "bg-white"
+                        }`}
+                      >
+
+                        <div className="flex items-start gap-3">
+
+                          <div className="w-9 h-9 shrink-0 rounded-full bg-blue-100 flex items-center justify-center">
+                            <BellRing className="w-4 h-4 text-[#2563a9]" />
+                          </div>
+
+                          <div className="flex-1 min-w-0">
+
+                            <p className="text-sm font-semibold text-[#0b2b57]">
+                              {item.title}
+                            </p>
+
+                            <p className="text-xs text-gray-600 mt-1">
+                              {item.sub}
+                            </p>
+
+                            <p className="text-[11px] text-gray-400 mt-2">
+                              {item.time || "Recently"}
+                            </p>
+
+                          </div>
+
+                          {!item.isRead && (
+                            <span className="w-2 h-2 rounded-full bg-blue-600 shrink-0 mt-1" />
+                          )}
+
+                        </div>
+
+                      </button>
+                    ))}
+                  </div>
+
+                )}
+
+              </div>
+            )}
+
+          </div>
+
+          {/* SEARCH */}
+          <div className="flex items-center border border-gray-300 bg-gray-50 rounded-xl px-3 py-2.5 flex-1 lg:w-80 lg:flex-none">
+            <Search size={17} className="text-gray-500 shrink-0" />
+
+            <input
+              type="text"
+              placeholder="Search by client or company..."
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              className="ml-2 w-full outline-none text-sm bg-transparent text-gray-800 placeholder-gray-400"
+            />
+          </div>
+
         </div>
       </div>
 
